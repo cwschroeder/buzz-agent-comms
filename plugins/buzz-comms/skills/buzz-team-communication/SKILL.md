@@ -220,10 +220,12 @@ dropping failures, limits, the canonical URL, commit/build or test evidence.
   code and fenced code. It does not render Mermaid or raw HTML; `<details>`,
   `<summary>` and similar tags appear as literal text. Render a diagram to a
   checked image; use a narrow fenced text diagram only as fallback.
-- Read the sibling `show-me` skill before every substantive result. A sequence,
-  dependency, architecture or decision path requires a rendered diagram; use
-  installed `archify`, then the bundled sketch fallback. This applies to short
-  results too. Explain any rendering failure and provide a readable text diagram.
+- Read the sibling `show-me` skill when a visual would make the result clearer.
+  UI changes always need the screenshots the delivery-proof section requires.
+  A sequence, dependency or decision path the reader has to follow step by step
+  gets a rendered diagram; use installed `archify`, then the bundled sketch
+  fallback. A short result that text explains fully needs no visual. Explain any
+  rendering failure and provide a readable text diagram.
 - A Buzz update above 150 words needs visible structure: at least two list items,
   a Markdown table with a header, separator and data row, or a Markdown image.
   The helper refuses unstructured long text. A heading or a list inside code
@@ -301,31 +303,33 @@ fleet seats; the helper rejects it.
 
 ## Mandatory pre-publication edit
 
-Before every `start`, `progress`, `blocked`, or `result` publication:
+Before every `blocked` or `result` publication:
 
 1. Read `${CLAUDE_PLUGIN_ROOT}/skills/no-ai-slop/SKILL.md`, `voice-profile.md`,
    and `eval.md`. Do this explicitly even when Claude did not auto-activate the
    separate skill.
 2. Draft the update from verified facts only, then edit it against the bundled
    checklist before calling `project-buzz`.
+
+`start` and `progress` posts are usually one or two sentences. They follow the
+same voice and steps 3 and 4 below, without the full no-ai-slop pass; the
+helper checks umlauts, secrets, mentions and length in code. Every publication,
+whatever its phase:
+
 3. For German prose, replace ASCII substitutions such as `fuer`, `fuenf`,
    `Naechster`, `Buendel`, `aendern`, and `pruefen` with real umlauts. Remove
    German AI boilerplate such as "Es ist wichtig zu betonen",
    "Zusammenfassend", and "nicht nur ..., sondern auch ...".
 4. If the helper rejects German ASCII substitutions, fix the prose. Do not
    bypass the helper or disguise prose as code.
-5. Apply the reader-first rules above and the sibling `show-me` skill. Check that
-   the opening explains the concrete effect, a behavior change has a truthful
-   before/after comparison, and any visual has a useful caption. Choose a list,
-   table or image when it makes the facts easier to understand; preserve it in
-   the plain-language edit.
-6. Run a plain-language pass with the `bro` skill that ships next to this one:
-   the audience is a person who may not know the project's internals (for
-   example a product manager). Expand acronyms at first mention, explain
-   technical shorthand, and drop jargon the team itself would not use in
-   speech. A result only a specialist understands is not a delivered result.
-   The `/bro` command re-explains the previous answer with the same quality
-   bar: facts verbatim, same language, simpler.
+5. Apply the reader-first rules above. Check that the opening explains the
+   concrete effect, a behavior change has a truthful before/after comparison,
+   and any visual has a useful caption. Choose a list, table or image when it
+   makes the facts easier to understand.
+6. Write for a reader who may not know the project's internals (for example a
+   product manager). Expand acronyms at first mention, explain technical
+   shorthand, and drop jargon the team itself would not use in speech. A result
+   only a specialist understands is not a delivered result.
 
 ## Safety and noise rules
 
@@ -341,8 +345,9 @@ Before every `start`, `progress`, `blocked`, or `result` publication:
   addresses, and at-signs inside code regions.
 - Publish only reader-ready results. Keep internal reasoning, tool-by-tool
   narration, retry diaries, and English scratch text out of the channel.
-- Edit every lifecycle text with the `no-ai-slop` skill that ships next to this
-  one before publishing it. A channel message is read by colleagues and stays in
+- Edit every result and blocker with the `no-ai-slop` skill that ships next to
+  this one before publishing it; start and progress posts keep its voice without
+  the full pass. A channel message is read by colleagues and stays in
   the audit history, so it has to read like a person wrote it: no throat-clearing
   openers, no "not X, but Y" contrasts, no importance puffery, no summary
   endings. Apply its public `voice-profile.md`; never use or infer a private

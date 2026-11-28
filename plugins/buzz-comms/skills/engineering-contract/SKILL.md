@@ -103,11 +103,6 @@ documentation, input validation, data-loss prevention, security controls,
 accessibility, observability needed for operation, compatibility requirements,
 or calibration for real hardware.
 
-The sibling `ponytail-review` skill provides an optional, one-shot read-only
-review for unnecessary complexity. Use it only when the user explicitly asks
-for Ponytail or a simplification review. This contract does not enable an
-always-on mode, hooks, an MCP server, or persistent session state.
-
 ## Worktree and merge request workflow
 
 All implementation work happens in a dedicated Git worktree on a task-specific

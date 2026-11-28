@@ -63,7 +63,7 @@ plugins/buzz-comms/
 ├── skills/buzz-team-communication/
 │   └── SKILL.md                         # the behavioural contract for the agent
 ├── skills/no-ai-slop/                   # vendored, MIT, Peter Yang, edits every
-│   ├── SKILL.md                         #   lifecycle text before it is published
+│   ├── SKILL.md                         #   result and blocker before it is published
 │   ├── eval.md                          #   the post-edit checklist
 │   └── LICENSE                          #   keep this file with any copy
 ├── skills/show-me/                      # compact visuals for channel posts
@@ -73,9 +73,6 @@ plugins/buzz-comms/
 ├── skills/bro/                          # vendored MIT luchasarie/bro-skill
 │   ├── SKILL.md                         #   /bro: plain-language re-explainer
 │   └── LICENSE                          #   keep this file with any copy
-├── skills/ponytail-review/              # bounded over-engineering review
-│   ├── SKILL.md                         #   one-shot and read-only
-│   └── LICENSE                          #   MIT, DietrichGebert/ponytail
 ├── skills/reflect/                      # session learnings into the project
 │   └── SKILL.md                         #   memory, append-only, on request
 ├── skills/handoff/                      # handover note before the context
@@ -91,7 +88,6 @@ plugins/buzz-comms/
 │   ├── buzz-setup.md                    # /buzz-comms:buzz-setup: guided onboarding
 │   ├── buzz-status.md                   # /buzz-comms:buzz-status: read-only diagnostics
 │   ├── bro.md                           # /bro: plain-language re-explainer
-│   ├── ponytail-review.md               # explicit simplification review
 │   ├── reflect.md                       # /buzz-comms:reflect: session learnings
 │   └── handoff.md                       # /buzz-comms:handoff: handover note
 ├── hooks/hooks.json                     # SessionStart: refresh the installed helper
@@ -134,16 +130,15 @@ Three policy surfaces and one mechanics layer have separate responsibilities:
   contract: worktrees, contributor merge requests, maintainer-only merges and
   deployments, infrastructure ownership, cohesive simplicity, Impeccable UI
   work (Taste owns new public company pages when installed; one design skill
-  per run), and local AI for customer data. Neither design skill is vendored. The optional `ponytail-review` skill
-  inspects a requested diff for avoidable complexity without editing it or
-  replacing normal review gates.
+  per run), and local AI for customer data. Neither design skill is vendored.
 - **`skills/buzz-team-communication/SKILL.md` and the commands** hold the Buzz
   policy: when the agent must read the
   channel, what counts as delivery proof, what must never be published. This
   prose is the contract, so treat wording changes as behaviour changes. Two
-  advisory skills shape every publication: `no-ai-slop` edits the prose, and
-  `show-me` selects comparisons, screenshots or rendered diagrams when they help
-  the reader. Preserve useful lists and tables in the plain-language edit.
+  advisory skills shape publications: `no-ai-slop` edits every result and
+  blocker, and `show-me` selects comparisons, screenshots or rendered diagrams
+  when they help the reader. Start and progress posts skip the full no-ai-slop
+  pass; the helper checks umlauts, secrets, mentions and length in code.
   `bro` rides along as a vendored general quality-of-life skill: `/bro`
   re-explains the previous answer in plain language, it has no lifecycle role.
   `reflect` serves the `docs/LEARNINGS.md` duty that
@@ -152,8 +147,7 @@ Three policy surfaces and one mechanics layer have separate responsibilities:
   ships without a hook and without a configuration file on purpose. `Stop`
   fires after every assistant turn rather than at the end of a session, and
   `SessionEnd` cannot hand anything back to the model, so an automatic variant
-  would reflect after every single answer on every colleague's machine. The
-  same reasoning kept modes and permanent hooks out of `ponytail-review`.
+  would reflect after every single answer on every colleague's machine. 
   The plugin's only hook is mechanical, not a policy surface: on
   `SessionStart` it runs `project-buzz install --sync`, which replaces the
   installed helper copy when the plugin carries a newer `HELPER_VERSION`. It

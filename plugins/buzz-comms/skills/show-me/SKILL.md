@@ -1,6 +1,6 @@
 ---
 name: show-me
-description: Make Buzz updates concrete with before/after comparisons, useful lists, screenshots, rendered diagrams, short code-rendered animations or recordings. Use before substantive result posts and whenever the user wants a change, flow or concept shown visually.
+description: Make Buzz updates concrete with before/after comparisons, useful lists, screenshots, rendered diagrams, short code-rendered animations or recordings. Use when a result would be clearer with a visual (UI screenshots, a multi-step flow, measured numbers) or when the user wants a change, flow or concept shown visually.
 ---
 
 # Show Me

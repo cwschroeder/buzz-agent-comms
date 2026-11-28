@@ -1238,9 +1238,9 @@ class PolicyContract(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn("Before every `start`, `progress`, `blocked`, or `result`", communication)
+        self.assertIn("Before every `blocked` or `result` publication", communication)
         self.assertIn("even when Claude did not auto-activate", communication)
-        self.assertIn("Vor jeder Buzz-Lifecycle-Nachricht", no_ai_slop)
+        self.assertIn("Vor jedem Buzz-Ergebnis und Buzz-Blocker", no_ai_slop)
         for phrase in ("fuer", "Naechster", "Buendel"):
             self.assertIn(phrase, communication)
             self.assertIn(phrase, no_ai_slop)
@@ -1274,18 +1274,9 @@ class PolicyContract(unittest.TestCase):
         )
         self.assertIn("| `engineering-contract` |", readme)
 
-    def test_simplicity_contract_and_ponytail_review_are_bounded(self):
+    def test_simplicity_contract_is_bounded_without_ponytail(self):
         skill_root = SCRIPTS.parent / "skills"
         contract = (skill_root / "engineering-contract" / "SKILL.md").read_text(
-            encoding="utf-8"
-        )
-        ponytail = (skill_root / "ponytail-review" / "SKILL.md").read_text(
-            encoding="utf-8"
-        )
-        license_text = (skill_root / "ponytail-review" / "LICENSE").read_text(
-            encoding="utf-8"
-        )
-        command = (SCRIPTS.parent / "commands" / "ponytail-review.md").read_text(
             encoding="utf-8"
         )
         readme = (SCRIPTS.parents[2] / "README.md").read_text(encoding="utf-8")
@@ -1295,30 +1286,51 @@ class PolicyContract(unittest.TestCase):
             "smallest cohesive implementation",
             "Line count and\nfile count are secondary",
             "Never simplify away explicitly requested behavior",
-            "Use it only when the user explicitly asks",
-            "does not enable an\nalways-on mode",
         ):
             self.assertIn(phrase, contract)
 
-        for phrase in (
-            "one-shot, read-only review",
-            "Name the exact base and head commits",
-            "search the whole relevant tree for\ncallers and references",
-            "A symbol used only by tests is still used",
-            "Do not invent a line-savings total",
-            "0a4dd63ad4541f4f655c4108a295916f3c1d8fda",
-        ):
-            self.assertIn(phrase, ponytail)
-
-        self.assertNotIn("ACTIVE EVERY RESPONSE", ponytail)
-        self.assertNotIn("PONYTAIL_DEFAULT_MODE", ponytail)
-        self.assertIn("Copyright (c) 2026 DietrichGebert", license_text)
-        self.assertIn(
-            "${CLAUDE_PLUGIN_ROOT}/skills/ponytail-review/SKILL.md", command
+        # Removed on 23.11.2026: the built-in /simplify covers the one-shot
+        # review, and an always-on Ponytail narrowed underspecified work.
+        self.assertFalse((skill_root / "ponytail-review").exists())
+        self.assertFalse(
+            (SCRIPTS.parent / "commands" / "ponytail-review.md").exists()
         )
-        self.assertIn("Do not persist a mode", command)
-        self.assertIn("| `ponytail-review` |", readme)
-        self.assertIn("/buzz-comms:ponytail-review", readme)
+        self.assertNotIn("ponytail", contract.lower())
+        self.assertNotIn("ponytail", readme.lower())
+
+    def test_publication_mandates_stay_lean(self):
+        """Seen on 23.11.2026: up to about 14,500 words of skill text per task.
+
+        Every start and progress post had to load three no-ai-slop files plus
+        `bro`, and every result had to load `show-me` and render a diagram even
+        when text explained it fully. Methodology plugins such as Superpowers
+        cost two to three times as much for the same result in a published
+        benchmark. Umlauts, secrets, mentions and length are checked by the
+        helper in code, so the prose does not need to repeat that work.
+        """
+        skill_root = SCRIPTS.parent / "skills"
+        communication = (
+            skill_root / "buzz-team-communication" / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        flat = " ".join(communication.split())
+        show_me = (skill_root / "show-me" / "SKILL.md").read_text(encoding="utf-8")
+        c4 = (skill_root / "c4-model" / "SKILL.md").read_text(encoding="utf-8")
+        readme = (SCRIPTS.parents[2] / "README.md").read_text(encoding="utf-8")
+
+        self.assertNotIn("Before every `start`", communication)
+        self.assertIn(
+            "`start` and `progress` posts are usually one or two sentences", flat
+        )
+        self.assertNotIn("before every substantive result", flat)
+        self.assertNotIn("This applies to short results too", flat)
+        self.assertIn("UI changes always need the screenshots", flat)
+        self.assertNotIn("`bro` skill", communication)
+        self.assertIn("Expand acronyms at first mention", flat)
+        self.assertNotIn("Use before substantive result posts", show_me)
+        self.assertNotIn("Trigger proactively", c4)
+        self.assertNotIn("/plugin install superpowers", readme)
+        self.assertIn("/plugin uninstall superpowers@claude-plugins-official", readme)
+        self.assertTrue((skill_root / "bro" / "SKILL.md").is_file())
 
     def test_review_ready_requires_a_request_url_on_the_authoritative_forge(self):
         """A pushed branch without a merge request is not review-ready.
@@ -1450,7 +1462,7 @@ class PolicyContract(unittest.TestCase):
 
         readme = (repository / "README.md").read_text(encoding="utf-8")
         requirements = readme.split("## Voraussetzungen", 1)[1].split(
-            "## Empfohlene Begleit-Plugins", 1
+            "## Keine Methodik-Plugins", 1
         )[0]
         for phrase in (
             "npx impeccable install",

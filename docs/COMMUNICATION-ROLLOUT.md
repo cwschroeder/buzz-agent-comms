@@ -1,9 +1,8 @@
 # Schreibregeln gemeinsam verteilen
 
 Die Regeln stehen im Plugin unter `skills/buzz-team-communication`, `show-me`
-und `no-ai-slop`. `bro` erhält hilfreiche Gliederung. Lokale Agents verweisen auf
-diese Dateien über ihren gemeinsamen Adapter; sie pflegen keine eigene Kopie
-des Stimmprofils. Private E-Mail-Profile bleiben außerhalb des Plugins.
+und `no-ai-slop`. Lokale Agents verweisen auf diese Dateien über ihren
+gemeinsamen Adapter; sie pflegen keine eigene Kopie des Stimmprofils. Private E-Mail-Profile bleiben außerhalb des Plugins.
 
 ## Lokale Agents
 

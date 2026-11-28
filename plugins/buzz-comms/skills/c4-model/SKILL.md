@@ -13,8 +13,7 @@ description: >-
   C4, architecture diagram, container diagram, system context, diagramme
   d'architecture, wants to brainstorm/design a system architecture, shares
   code or prose wanting it documented, or wants to review/update an existing
-  C4. Trigger proactively whenever an architecture overview or system
-  documentation would clearly help — even without an explicit "C4" mention.
+  C4, or when docs/ARCHITECTURE.md is created or changed.
 ---
 
 # C4 model — diagramming a software architecture

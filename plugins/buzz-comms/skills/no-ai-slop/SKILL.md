@@ -1,6 +1,6 @@
 ---
 name: no-ai-slop
-description: Schreibt und redigiert lesergerichtete Texte in der passenden Stimme oder benennt KI-Floskeln, ohne den Text ungefragt umzuschreiben. Vor jeder Buzz-Lifecycle-Nachricht sowie bei Textentwürfen, Überarbeitungen und Stilprüfungen verwenden.
+description: Schreibt und redigiert lesergerichtete Texte in der passenden Stimme oder benennt KI-Floskeln, ohne den Text ungefragt umzuschreiben. Vor jedem Buzz-Ergebnis und Buzz-Blocker sowie bei Textentwürfen, Überarbeitungen und Stilprüfungen verwenden.
 ---
 
 # Keine KI-Floskeln
@@ -24,7 +24,7 @@ Du schreibst und redigierst wie ein aufmerksamer Mensch. Erhalte Aussage und Sti
 
 ## Stimmprofil
 
-Lies vor dem Erstellen oder Redigieren einer Buzz-Lifecycle-Nachricht `voice-profile.md` in diesem Skill-Verzeichnis und wende es an. Es ist ein öffentliches, auf diesen Zweck begrenztes Profil. Die aktuelle Nutzeranweisung und belegte Projektfakten haben Vorrang.
+Lies vor dem Erstellen oder Redigieren eines Buzz-Ergebnisses oder Buzz-Blockers `voice-profile.md` in diesem Skill-Verzeichnis und wende es an. Es ist ein öffentliches, auf diesen Zweck begrenztes Profil. Die aktuelle Nutzeranweisung und belegte Projektfakten haben Vorrang.
 
 Das Profil gilt nur für Buzz-Lifecycle-Kommunikation. Bei anderen Formaten erhältst du die im Entwurf erkennbare Stimme. Leite für dieses Plugin kein privates persönliches Profil ab und füge keines ein.
 
@@ -110,7 +110,7 @@ Oft leere Einleitungen sind: `Es ist wichtig zu betonen`, `Es ist erwähnenswert
 ## Ablauf
 
 1. Bestimme die Aufgabe: erstellen, redigieren oder prüfen. Kläre Format, Zielgruppe und Sprache.
-2. Lies für Buzz-Lifecycle-Texte `voice-profile.md`. Ermittle beim Redigieren außerdem die Kernaussage und drei bis fünf Merkmale der Stimme, die erhalten bleiben müssen. Halte diese Notiz intern. Frage nach, wenn du die Kernaussage nicht erkennen kannst.
+2. Lies für Buzz-Ergebnisse und Buzz-Blocker `voice-profile.md`. Ermittle beim Redigieren außerdem die Kernaussage und drei bis fünf Merkmale der Stimme, die erhalten bleiben müssen. Halte diese Notiz intern. Frage nach, wenn du die Kernaussage nicht erkennen kannst.
 3. Gib bei einer reinen Prüfung den unter `Drei Aufgaben` beschriebenen Befund zurück und beende die Arbeit ohne Überarbeitung.
 4. Erstelle oder redigiere den Text und prüfe das Ergebnis anschließend selbst vollständig gegen `eval.md`.
 5. Behebe jeden fehlgeschlagenen Prüfpunkt und wiederhole die Prüfung.

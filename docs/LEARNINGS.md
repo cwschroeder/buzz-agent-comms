@@ -212,3 +212,21 @@ benennen den Eintrag, den sie richtigstellen. Nichts wird gelöscht.
 - Beide Skills sind zu groß zum Vendieren (Impeccable mit eigenem Binary,
   Taste rund 37 MB mit Fotos). Das Plugin regelt sie und prüft sie im Setup,
   liefert sie aber nicht mit.
+
+## 2026-11-23 - Pflichtlektüre kostet mehr als ruhende Skills (claude)
+
+- Ein Skill, der nur bereitliegt, kostet eine Beschreibungszeile. Teuer waren
+  die Pflichten: no-ai-slop (drei Dateien) und `bro` vor jedem Post, `show-me`
+  und ein gerendertes Diagramm vor jedem Ergebnis. Zusammen mit Vertrag und
+  Kommunikations-Skill bis zu rund 14.500 Wörter je Aufgabe.
+- Seit 0.35.0 gilt der volle no-ai-slop-Durchgang nur für Ergebnisse und
+  Blocker. Umlaute, Geheimnisse, Erwähnungen und Länge prüft der Helper ohnehin
+  im Code. `show-me` ist Pflicht nur, wenn ein Bild hilft; UI-Screenshots
+  bleiben Pflicht.
+- `ponytail-review` ist entfernt, das eingebaute `/simplify` deckt den
+  einmaligen Review ab. `superpowers` wird nicht mehr empfohlen: Chase AI maß
+  am 16.11.2026 zwei- bis dreifache Kosten und Laufzeit bei gleichem Ergebnis.
+  Das ist ein einzelner, selbst veröffentlichter Benchmark; die mitgelieferten
+  Skills selbst hat niemand gemessen.
+- `c4-model` startet nicht mehr ungefragt, nur bei C4-Wunsch oder Arbeit an
+  `docs/ARCHITECTURE.md`.

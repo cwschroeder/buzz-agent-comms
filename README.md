@@ -38,9 +38,6 @@ lokalen Helper für signierte, deduplizierte Buzz-Nachrichten.
   Produktvertrag erfüllt. Bestehende Projektmuster, Standardbibliothek und
   native Plattformfunktionen haben Vorrang vor neuen Abstraktionen und
   Abhängigkeiten.
-- Liefert mit `/buzz-comms:ponytail-review` einen optionalen, rein lesenden
-  Review gegen unnötige Komplexität. Der Review prüft Caller und Diff-Basis und
-  verändert weder Dateien noch den Sitzungsmodus.
 - Veröffentlicht Start, relevante Fortschritte und genau ein belegtes Ergebnis.
 - Trennt reviewbereite Arbeit klar von tatsächlich ausgeliefertem Code.
 - Verlangt bei nutzersichtbaren Änderungen den Nachweis auf der kanonischen
@@ -52,7 +49,7 @@ lokalen Helper für signierte, deduplizierte Buzz-Nachrichten.
 - Erklärt in Ergebnisbeiträgen zuerst die konkrete Wirkung für den Leser und
   nennt den Lieferstatus im ersten Absatz. Verhaltensänderungen zeigen Vorher
   und Nachher am selben Fall; getrennte Änderungen stehen als kurze Liste.
-- Nutzt mit `show-me` passende Bildanhänge: vergleichbare Screenshots, gerenderte
+- Nutzt mit `show-me` passende Bildanhänge, wenn ein Bild dem Leser hilft: vergleichbare Screenshots, gerenderte
   Ablaufdiagramme oder echte Bildschirmaufnahmen. Wo Reihenfolge oder Zeit den
   Kern ausmachen, schreibt der Agent eine kurze Animation als Code, rendert sie
   Bild für Bild mit Headless-Chrome und hängt sie als MP4 an
@@ -103,15 +100,14 @@ lokalen Helper für signierte, deduplizierte Buzz-Nachrichten.
 |---|---|
 | `engineering-contract` | Zwölf Regeln der Arbeitsdisziplin, Worktrees, Merge Requests, Maintainer-Rollen, Beiträge über das Buzz-Git-Remote, prüfbare Sicherheitsregeln, Impeccable und Taste, lokale KI bei Kundendaten |
 | `buzz-team-communication` | Verbindlicher Kommunikations- und Delivery-Proof-Workflow |
-| `no-ai-slop` | Redigiert jeden Lifecycle-Text, bevor er im Kanal landet |
+| `no-ai-slop` | Redigiert jedes Ergebnis und jeden Blocker, bevor er im Kanal landet |
 | `show-me` | Wählt Vergleiche, Screenshots, gerenderte Diagramme, als Code gerenderte Animationen oder Aufnahmen; bietet Text-Fallbacks ohne zusätzliche Werkzeuge |
 | `bro` | Erklärt die letzte Antwort in klarer Sprache neu (MIT, vendiert aus `luchasarie/bro-skill`) |
-| `ponytail-review` | Prüft einen Diff auf belegte, vermeidbare Komplexität (MIT, angepasst aus `DietrichGebert/ponytail`) |
 | `c4-model` | Baut `docs/ARCHITECTURE.md` nach Simon Browns C4-Modell (MIT, vendiert, Cherif Toujeni) |
 | `arc42-documentation` | Liefert die zwölf arc42-Abschnitte für `docs/ARCHITECTURE.md` (MIT, vendiert, Melodic Software) |
 | `reflect` | Schlägt die Erkenntnisse einer Sitzung als datierte Einträge für `docs/LEARNINGS.md` vor und hängt sie nach Bestätigung an |
 | `handoff` | Schreibt vor Sitzungsende oder Kontext-Kompaktierung eine Übergabenotiz für die nächste Sitzung |
-| Guardrails | Plain-Language-Pflicht (/bro), Projekt-Doku-Satz (PRODUCT/DESIGN/ARCHITECTURE/DEPLOYMENT/LEARNINGS) und Aufgaben-Tracker (tasks/tasks.md), Datei-Bedeutung verankert in AGENTS.md/CLAUDE.md |
+| Guardrails | Klartext-Pflicht für Ergebnisse, Projekt-Doku-Satz (PRODUCT/DESIGN/ARCHITECTURE/DEPLOYMENT/LEARNINGS) und Aufgaben-Tracker (tasks/tasks.md), Datei-Bedeutung verankert in AGENTS.md/CLAUDE.md |
 | `scripts/project-buzz` | Portabler Python-Helper für Identität, Routing, Lifecycle und Anhänge |
 | `/buzz-comms:buzz-setup` | Geführte Einrichtung |
 | `/buzz-comms:buzz-status` | Read-only Diagnose, Versions- und Channel-Check |
@@ -138,10 +134,6 @@ Nebenmaß. Notwendige Komplexität bleibt an einer klaren gemeinsamen Grenze,
 damit sie nicht in mehrere Caller ausweicht. Tests, Dokumentation, Sicherheit,
 Barrierefreiheit und ausdrücklich verlangtes Verhalten bleiben vollständig
 erhalten.
-
-`/buzz-comms:ponytail-review` startet bei Bedarf einen einmaligen Review des
-aktuellen Diffs. Das Plugin übernimmt keine dauerhaften Ponytail-Hooks, Modi,
-MCP-Server oder Sitzungsdateien.
 
 Für UI-Arbeit muss der `impeccable`-Skill im Skill-Katalog des Kollegen
 installiert sein. Das Plugin enthält die verbindliche Aktivierungs- und
@@ -315,23 +307,26 @@ niemand mehr auf seinem Rechner. Ältere Konfigurationen dürfen die Einträge
 `buzz_admin_bin` und `auth_tag_bin` behalten, `doctor` weist einmal darauf hin,
 dass sie entfernt werden können.
 
-## Empfohlene Begleit-Plugins
+## Keine Methodik-Plugins
 
-Dieses Plugin regelt Zusammenarbeit und Nachweis. Wie eine Aufgabe methodisch
-angegangen wird, deckt es nicht ab. Dafür empfiehlt sich Anthropics offizielles
-`superpowers`, das genau dort ansetzt: Brainstorming vor der ersten Zeile Code,
-systematische Fehlersuche vor dem ersten Fix, testgetriebene Entwicklung und
-eine Prüfung vor der Fertigmeldung.
+Dieses Plugin empfiehlt kein Methodik-Plugin wie `superpowers` mehr. In einem
+Vergleich von [Chase AI](https://chaseai.io/blog/claude-code-plugins-slowing-you-down)
+vom 16.11.2026 kostete `superpowers` mit aktuellen Modellen bei gleichem
+Ergebnis zwei- bis dreimal so viel Geld und Zeit wie Claude Code ohne Plugin.
+Eine [Studie der ETH Zürich](https://arxiv.org/abs/2602.11988) fand für
+Kontextdateien wie `AGENTS.md` keinen Gewinn bei der Erfolgsquote, aber über
+20 % mehr Kosten. Befolgt wurden vor allem konkrete Regeln, die der Agent nicht
+selbst herausfinden kann. Genau das hält der `engineering-contract` fest:
+Rollen, Merge-Regeln, Sicherheit und Kundendaten.
+
+Wer `superpowers` installiert hat, entfernt es so:
 
 ```text
-/plugin marketplace add anthropics/claude-plugins-official
-/plugin install superpowers@claude-plugins-official
+/plugin uninstall superpowers@claude-plugins-official
 ```
 
-Der Marketplace ist in vielen Installationen bereits eingetragen; dann genügt
-der zweite Befehl. Die Skills greifen ineinander: `superpowers` bestimmt das
-Vorgehen, der `engineering-contract` die Regeln, `buzz-team-communication` die
-Meldung im Kanal.
+Für Oberflächen bleiben Impeccable und Taste empfohlen, siehe
+„Voraussetzungen“.
 
 ## Identitäts- und Berechtigungsmodell
 
@@ -696,13 +691,6 @@ Lizenzdatei liegt unverändert neben dem Skill unter
 Das danebenliegende `voice-profile.md` beschreibt ausschließlich den
 öffentlichen Stil für Buzz-Lifecycle-Texte. Private Schreibproben und
 persönliche Profile gehören nicht in dieses Repository.
-
-Der mitgelieferte Skill `ponytail-review` wurde aus
-[`DietrichGebert/ponytail`](https://github.com/DietrichGebert/ponytail) Version
-4.9.0, Commit
-`0a4dd63ad4541f4f655c4108a295916f3c1d8fda`, für diesen Entwicklungsvertrag
-angepasst. Er steht unter MIT. Die unveränderte Lizenz liegt unter
-`plugins/buzz-comms/skills/ponytail-review/LICENSE` und gehört zu jeder Kopie.
 
 ### Kompakte Berichte und ruhige Betriebsprüfungen
 
