@@ -218,12 +218,15 @@ change these without changing the owner side in lockstep:
 
 - **Marker format.** `[AGENT-ACTIVITY:started:<agent>:<id>]`,
   `[AGENT-ACTIVITY:progress|blocked|correction:<agent>:<id>]`,
-  `[AGENT-RESULT:<agent>:<id>]`. Note that `start` maps to `started` and
-  `correction` is a closing phase like `result` and `blocked` (posted
-  top-level, supersedes an earlier event). Every event opens with
-  `<marker>: #`, a blank line, then the text: a Markdown link reference
-  definition that Buzz does not render. Parsers anchor on the marker at
-  column 0 and strip the `: #` tail when they show the text.
+  `[AGENT-RESULT:<agent>:<id>]`. Note that `start` maps to `started`; only
+  `result` and `correction` close a thread, while `blocked` stays visible in
+  `open` (`state: "blocked"`) until resolved or resumed. Every event opens
+  with `<marker>: #`, optional metadata definitions (`[AGENT-LEASE:<ts>]: #`,
+  `[AGENT-REF:<key>]: #`), a blank line, then the text: Markdown link
+  reference definitions that Buzz does not render. Parsers anchor on the marker
+  at column 0 and strip the `: #` tail plus metadata definitions when they show
+  the text. Threaded replies (`progress`/`blocked`/`result`) fail with exit 5
+  if the target thread is already closed.
 - **Channel visibility.** `result` and `blocked` accept `--im-kanal`, which
   passes `--broadcast` so Buzz shows the reply in the timeline too. It
   notifies every member at high priority, so it stays opt-in.

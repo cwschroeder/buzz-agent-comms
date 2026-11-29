@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from test_project_buzz import HelperTestCase, project_buzz
 
@@ -40,8 +41,13 @@ const plugin = await import(
 const input = JSON.parse(readFileSync(inputPath, "utf8"));
 const threads = {};
 for (const [root, messages] of Object.entries(input.threads)) {
-  const state = plugin.threadState(messages);
-  threads[root] = { state: state.state, closing: state.closing?.phase ?? null };
+  const state = plugin.threadState(messages, input.now);
+  threads[root] = {
+    state: state.state,
+    closing: state.closing?.phase ?? null,
+    leaseUntil: state.leaseUntil,
+    ref: state.ref,
+  };
 }
 process.stdout.write(
   JSON.stringify({
@@ -54,23 +60,27 @@ process.stdout.write(
 THREAD_MESSAGES = [
     ("r1", "r1", "[AGENT-ACTIVITY:started:codex.petra:petra-1-start]: #\n\nBeginnt", 100),
     ("r1a", "r1", "[AGENT-RESULT:codex.petra:petra-1]: #\n\nAbgeschlossen", 110),
-    ("r2", "r2", "[AGENT-ACTIVITY:started:claude.stratos:open-1-start]: #\n\nOffen", 120),
+    ("r2", "r2", "[AGENT-ACTIVITY:started:claude.stratos:open-1-start]: #\n[AGENT-LEASE:5000]: #\n[AGENT-REF:mr:repo!1]: #\n\nOffen", 120),
     ("r2a", "r2", "[AGENT-ACTIVITY:progress:claude.stratos:open-1]: #\n\nHalbzeit", 121),
     ("r3", "r3", "[AGENT-ACTIVITY:started:claude.stratos:block-1-start]: #\n\nBlocker", 130),
     ("r3a", "r3", "[AGENT-ACTIVITY:blocked:claude.stratos:block-1]: #\n\nWarte", 131),
     ("r4", "r4", "[AGENT-ACTIVITY:started:claude.stratos:corr-1-start]: #\n\nKorrigiert", 140),
     ("r4a", "r4", "[AGENT-RESULT:claude.stratos:corr-1]: #\n\nErstes Ergebnis", 141),
     ("r4b", "r4", "[AGENT-ACTIVITY:correction:claude.stratos:corr-2]: #\n\nKorrektur", 142),
+    ("r5", "r5", "[AGENT-ACTIVITY:started:claude.stratos:stale-1-start]: #\n[AGENT-LEASE:500]: #\n\nVerwaist", 145),
+    ("r6", "r6", "[AGENT-ACTIVITY:started:claude.stratos:resumed-1-start]: #\n\nWieder da", 146),
+    ("r6a", "r6", "[AGENT-ACTIVITY:blocked:claude.stratos:resumed-1-b]: #\n\nKurz blockiert", 147),
+    ("r6b", "r6", "[AGENT-ACTIVITY:progress:claude.stratos:resumed-1-p]: #\n[AGENT-LEASE:6000]: #\n\nGeht weiter", 148),
     ("n1", "n1", "Normale Nachricht ohne Marker", 150),
 ]
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class BuzzAppLifecyclePlugin(HelperTestCase):
-    def run_plugin(self, contents=(), threads=None):
+    def run_plugin(self, contents=(), threads=None, now=1000):
         path = self.root / "plugin-input.json"
         path.write_text(
-            json.dumps({"contents": list(contents), "threads": threads or {}}),
+            json.dumps({"contents": list(contents), "threads": threads or {}, "now": now}),
             encoding="utf-8",
         )
         completed = subprocess.run(
@@ -91,19 +101,30 @@ class BuzzAppLifecyclePlugin(HelperTestCase):
             )
             for phase in project_buzz.LIFECYCLE_PHASES + ("correction",)
         ]
+        contents.append(
+            project_buzz.compose_payload(
+                project_buzz.build_marker("start", "claude.stratos", "lc-meta"),
+                "**Mit Metadaten**\n\nText.",
+                lease_until=1795910000,
+                ref="mr:repo!42",
+            )
+        )
         # Posts from before helper 0.28 carry the marker as plain text.
         contents.append("[AGENT-RESULT:codex.petra:petra-1] Abgeschlossen")
         parsed = self.run_plugin(contents)["parsed"]
         for content, plugin in zip(contents, parsed):
             match = project_buzz.parse_marker(content)
             self.assertIsNotNone(match, content)
+            lease_until, ref, text = project_buzz.parse_metadata(content, match)
             self.assertEqual(
                 plugin,
                 {
                     "phase": match.group(1) or "result",
                     "agent": match.group(2),
                     "updateId": match.group(3),
-                    "text": project_buzz.text_after_marker(content, match),
+                    "leaseUntil": lease_until,
+                    "ref": ref,
+                    "text": text,
                 },
             )
 
@@ -130,33 +151,52 @@ class BuzzAppLifecyclePlugin(HelperTestCase):
                 for event_id, root, content, created_at in THREAD_MESSAGES
             ]
         )
+        now = 1000
         stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            # An explicit limit reads the fixture as it is; the default week
-            # window would drop these 1970 timestamps.
-            self.assertEqual(self.run_cli(["open", "200"]), 0)
-        helper_open = {thread["root"] for thread in json.loads(stdout.getvalue())["open"]}
+        with unittest.mock.patch.object(project_buzz.time, "time", return_value=now):
+            with contextlib.redirect_stdout(stdout):
+                # An explicit limit reads the fixture as it is; the default week
+                # window would drop these 1970 timestamps.
+                self.assertEqual(self.run_cli(["open", "200"]), 0)
+        helper_entries = {
+            thread["root"]: {
+                "state": thread["state"],
+                "leaseUntil": thread["lease_until"],
+                "ref": thread["ref"],
+            }
+            for thread in json.loads(stdout.getvalue())["open"]
+        }
 
         threads = {}
         for event_id, root, content, created_at in THREAD_MESSAGES:
             threads.setdefault(root, []).append(
                 {"id": event_id, "content": content, "createdAt": created_at}
             )
-        plugin = self.run_plugin(threads=threads)["threads"]
+        plugin = self.run_plugin(threads=threads, now=now)["threads"]
 
-        self.assertEqual(helper_open, {"r2"})
+        self.assertEqual(set(helper_entries), {"r2", "r3", "r5", "r6"})
         self.assertEqual(
-            {root for root, state in plugin.items() if state["state"] == "open"},
-            helper_open,
+            {
+                root: {
+                    "state": info["state"],
+                    "leaseUntil": info["leaseUntil"],
+                    "ref": info["ref"],
+                }
+                for root, info in plugin.items()
+                if info["state"] in ("active", "stale", "blocked")
+            },
+            helper_entries,
         )
         self.assertEqual(
             plugin,
             {
-                "r1": {"state": "closed", "closing": "result"},
-                "r2": {"state": "open", "closing": None},
-                "r3": {"state": "closed", "closing": "blocked"},
-                "r4": {"state": "closed", "closing": "correction"},
-                "n1": {"state": "none", "closing": None},
+                "r1": {"state": "closed", "closing": "result", "leaseUntil": None, "ref": None},
+                "r2": {"state": "active", "closing": None, "leaseUntil": 5000, "ref": "mr:repo!1"},
+                "r3": {"state": "blocked", "closing": None, "leaseUntil": None, "ref": None},
+                "r4": {"state": "closed", "closing": "correction", "leaseUntil": None, "ref": None},
+                "r5": {"state": "stale", "closing": None, "leaseUntil": 500, "ref": None},
+                "r6": {"state": "active", "closing": None, "leaseUntil": 6000, "ref": None},
+                "n1": {"state": "none", "closing": None, "leaseUntil": None, "ref": None},
             },
         )
 

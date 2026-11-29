@@ -50,13 +50,22 @@ PUBKEY_RE = re.compile(r"^[0-9a-f]{64}$")
 #   [AGENT-RESULT:<agent>:<id>]
 # Each event opens with "<marker>: #" and a blank line: a Markdown link
 # reference definition, which Buzz does not render, so readers see only the
-# text. A correction is a closing phase like result and blocked: it supersedes
-# an earlier update, so it is never itself an open thread.
+# text. Optional metadata definitions ([AGENT-LEASE:<unix-ts>]: #,
+# [AGENT-REF:<key>]: #) sit on the lines directly beneath the marker, still
+# before the blank line. Only result and correction close a thread; blocked
+# stays visible in `open` until resolved or resumed.
 MARKER_RE = re.compile(
     r"\[AGENT-(?:ACTIVITY:(started|progress|blocked|correction)|RESULT):"
     r"([a-z0-9][a-z0-9._-]{0,31}):([A-Za-z0-9][A-Za-z0-9._-]{0,63})\]"
 )
-CLOSING_PHASES = ("result", "blocked", "correction")
+LEASE_LINE_RE = re.compile(r"^\[AGENT-LEASE:([1-9][0-9]{0,12})\]:[ \t]*#$")
+REF_LINE_RE = re.compile(r"^\[AGENT-REF:([A-Za-z0-9][A-Za-z0-9._:/!-]{0,127})\]:[ \t]*#$")
+REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/!-]{0,127}$")
+DURATION_RE = re.compile(r"^([1-9][0-9]{0,4})([mhd])$")
+CLOSING_PHASES = ("result", "correction")
+DEFAULT_LEASE_SECONDS = 4 * 3600
+MIN_LEASE_SECONDS = 5 * 60
+MAX_LEASE_SECONDS = 7 * 86400
 # A post that opens with another tool's protocol marker, such as
 # "[TOOL-ORDER:...]": machine traffic, not a person and not a lifecycle event.
 # The hyphen keeps a human "[WIP: ...]" out of it.
@@ -73,7 +82,7 @@ CONTEXT_DEFAULT_LIMIT = 20
 OPEN_DEFAULT_HOURS = 168
 
 MAX_CONTENT = 16000
-HELPER_VERSION = "0.35.0"
+HELPER_VERSION = "0.36.0"
 FORBIDDEN_IN_CONTENT = ("[PILOT-", "[AGENT-", "[FABRIK-AUFTRAG:", "[FABRIK-ERGEBNIS:")
 LIFECYCLE_PHASES = ("start", "progress", "blocked", "result")
 GERMAN_ASCII_SUBSTITUTION_RE = re.compile(
@@ -148,6 +157,12 @@ class PublishInProgress(UserError):
     """Another call holds the publish lock; the same update ID may be retried."""
 
     exit_code = 75  # EX_TEMPFAIL, as the owner's pilot helper always answered
+
+
+class ConflictError(UserError):
+    """The target thread is already closed or another active thread owns the ref."""
+
+    exit_code = 5  # Matches buzz-cli conflict exit code
 
 
 # --------------------------------------------------------------------------
@@ -1246,6 +1261,34 @@ def validate_mentions(config: Dict[str, Any], channel_id: str, content: str) -> 
     return content
 
 
+def parse_duration(spec: str) -> int:
+    """Parse a bounded lease duration such as 30m, 4h or 1d into seconds."""
+    match = DURATION_RE.fullmatch((spec or "").strip())
+    if not match:
+        raise UserError(
+            "Invalid lease duration {0!r} (expected e.g. 30m, 4h, 1d)".format(spec)
+        )
+    amount = int(match.group(1))
+    unit = {"m": 60, "h": 3600, "d": 86400}[match.group(2)]
+    seconds = amount * unit
+    if seconds < MIN_LEASE_SECONDS or seconds > MAX_LEASE_SECONDS:
+        raise UserError(
+            "Lease duration {0!r} must be between 5m and 7d".format(spec)
+        )
+    return seconds
+
+
+def validate_ref(ref: str) -> str:
+    value = (ref or "").strip()
+    if not REF_RE.fullmatch(value):
+        raise UserError(
+            "Invalid ref {0!r} (1-128 chars: letters, digits, ., _, :, /, !, -)".format(
+                ref
+            )
+        )
+    return value
+
+
 def build_marker(phase: str, agent: str, update_id: str) -> str:
     if phase == "start":
         return "[AGENT-ACTIVITY:started:{0}:{1}]".format(agent, update_id)
@@ -1254,16 +1297,26 @@ def build_marker(phase: str, agent: str, update_id: str) -> str:
     return "[AGENT-ACTIVITY:{0}:{1}:{2}]".format(phase, agent, update_id)
 
 
-def compose_payload(marker: str, content: str) -> str:
+def compose_payload(
+    marker: str,
+    content: str,
+    lease_until: Optional[int] = None,
+    ref: Optional[str] = None,
+) -> str:
     """Open the event with the marker as a Markdown link reference definition.
 
     Buzz renders Markdown, and a definition line renders as nothing, so the
-    channel shows only the text a person wrote. The marker still opens the
-    event, so parsers that anchor on ``[AGENT-`` or search for the marker keep
-    working. The blank line ends the definition before the content starts, so
-    a first line in quotes or parentheses cannot be read as a link title.
+    channel shows only the text a person wrote. Optional metadata definitions
+    (`[AGENT-LEASE:<ts>]: #`, `[AGENT-REF:<key>]: #`) sit directly below the
+    marker, still before the blank line, so they stay invisible too and parsers
+    that anchor on ``[AGENT-`` on line 1 keep working unchanged.
     """
-    return "{0}: #\n\n{1}".format(marker, content)
+    lines = ["{0}: #".format(marker)]
+    if lease_until is not None:
+        lines.append("[AGENT-LEASE:{0}]: #".format(int(lease_until)))
+    if ref is not None:
+        lines.append("[AGENT-REF:{0}]: #".format(ref))
+    return "{0}\n\n{1}".format("\n".join(lines), content)
 
 
 def message_url(channel_id: str, event_id: str) -> str:
@@ -1283,6 +1336,72 @@ def lock_directory(repo_id: str, agent: str, phase: str, update_id: str) -> Path
     return root / "{0}-{1}-{2}-{3}.lock".format(repo_id, agent, phase, update_id)
 
 
+def read_thread(
+    config: Dict[str, Any], channel_id: str, root_event_id: str
+) -> List[Dict[str, Any]]:
+    raw = run_buzz(
+        config,
+        [
+            "messages",
+            "thread",
+            "--channel",
+            channel_id,
+            "--event",
+            root_event_id,
+            "--limit",
+            str(MESSAGES_PAGE),
+        ],
+    )
+    return parse_events(raw)
+
+
+def ensure_thread_open(
+    config: Dict[str, Any], channel_id: str, root_event_id: str
+) -> None:
+    """Refuse to post into a thread already closed by result or correction."""
+    events = read_thread(config, channel_id, root_event_id)
+    entries = []
+    for event in events:
+        parsed = parse_lifecycle_event(event)
+        if parsed is not None:
+            entries.append(parsed)
+    classification = classify_thread(entries)
+    if classification["state"] == "closed":
+        closing = classification["closing"]
+        raise ConflictError(
+            "Thread {0} is already closed ({1} by {2}, event {3}). "
+            "Do not append late replies; publish a top-level correction with "
+            "'project-buzz correct --supersedes {3}' if the closed result was wrong.".format(
+                root_event_id[:12],
+                closing["phase"],
+                closing["agent"],
+                closing["id"],
+            )
+        )
+
+
+def ensure_ref_free(
+    config: Dict[str, Any], channel_id: str, ref: str
+) -> None:
+    """Refuse starting a duplicate thread while an active thread owns `ref`."""
+    now = int(time.time())
+    events, _ = read_channel(
+        config, channel_id, since=now - OPEN_DEFAULT_HOURS * 3600
+    )
+    for thread in collect_open_threads(events, now=now):
+        if thread["state"] == "active" and thread["ref"] == ref:
+            raise ConflictError(
+                "Ref {0!r} is already owned by active thread {1} ({2}, lease until {3}). "
+                "Coordinate in that thread, wait for the lease to expire, or pass "
+                "--force to take over intentionally.".format(
+                    ref,
+                    thread["root"][:12],
+                    thread["agent"],
+                    thread["lease_until"],
+                )
+            )
+
+
 def publish(
     config: Dict[str, Any],
     phase: str,
@@ -1293,6 +1412,10 @@ def publish(
     supersedes: Optional[str] = None,
     in_channel: bool = False,
     dedup_phase: Optional[str] = None,
+    lease_seconds: Optional[int] = None,
+    ref: Optional[str] = None,
+    force: bool = False,
+    check_thread: bool = True,
 ) -> Dict[str, Any]:
     agent = agent_name(config)
     validate_update_id(update_id)
@@ -1301,6 +1424,7 @@ def publish(
         validate_root_event(reply_to)
     if supersedes is not None:
         validate_root_event(supersedes)
+    validated_ref = validate_ref(ref) if ref is not None else None
     repo_id, channel_id = resolve_project(config, requested_repo)
     validate_mentions(config, channel_id, content)
     if supersedes is not None:
@@ -1324,27 +1448,41 @@ def publish(
             "docs/COMMUNICATION-ROLLOUT.md".format(lock)
         )
 
-    marker = build_marker(phase, agent, update_id)
-    args = [
-        "messages",
-        "send",
-        "--channel",
-        channel_id,
-        "--content",
-        "-",
-    ]
-    if reply_to:
-        args += ["--reply-to", reply_to]
-        if in_channel:
-            # Buzz shows a broadcast reply in the channel timeline as well as
-            # in the thread, and notifies every member at high priority.
-            args.append("--broadcast")
-    payload = compose_payload(marker, content)
-
     try:
-        output = run_buzz(config, args, stdin_text=payload)
+        if (
+            reply_to is not None
+            and check_thread
+            and phase in ("progress", "blocked", "result")
+            and not update_id.startswith("routine-")
+        ):
+            ensure_thread_open(config, channel_id, reply_to)
+        if phase == "start" and validated_ref is not None and not force:
+            ensure_ref_free(config, channel_id, validated_ref)
+
+        lease_until = (
+            int(time.time()) + lease_seconds if lease_seconds is not None else None
+        )
+        marker = build_marker(phase, agent, update_id)
+        args = [
+            "messages",
+            "send",
+            "--channel",
+            channel_id,
+            "--content",
+            "-",
+        ]
+        if reply_to:
+            args += ["--reply-to", reply_to]
+            if in_channel:
+                # Buzz shows a broadcast reply in the channel timeline as well as
+                # in the thread, and notifies every member at high priority.
+                args.append("--broadcast")
+        payload_text = compose_payload(
+            marker, content, lease_until=lease_until, ref=validated_ref
+        )
+        output = run_buzz(config, args, stdin_text=payload_text)
     except Exception:
-        # Keep the lock free so the documented same-ID retry can succeed.
+        # Keep the lock free so a corrected or same-ID retry can succeed.
         try:
             lock.rmdir()
         except OSError:
@@ -1370,6 +1508,10 @@ def publish(
             "buzz_url": message_url(channel_id, event_id) if event_id else None,
         }
     )
+    if lease_until is not None:
+        payload["lease_until"] = lease_until
+    if validated_ref is not None:
+        payload["ref"] = validated_ref
     stored.write_text(json.dumps(payload) + "\n", encoding="utf-8")
     return payload
 
@@ -1827,6 +1969,8 @@ def command_lifecycle(arguments: argparse.Namespace) -> int:
     config = load_config()
     phase = arguments.phase
     reply_to = None if phase == "start" else arguments.root_event_id
+    lease_spec = getattr(arguments, "lease", None)
+    lease_seconds = parse_duration(lease_spec) if lease_spec else None
     payload = publish(
         config,
         phase,
@@ -1835,6 +1979,9 @@ def command_lifecycle(arguments: argparse.Namespace) -> int:
         reply_to,
         arguments.repo_id,
         in_channel=getattr(arguments, "in_channel", False),
+        lease_seconds=lease_seconds,
+        ref=getattr(arguments, "ref", None),
+        force=getattr(arguments, "force", False),
     )
     print(json.dumps(payload))
     return 0
@@ -1858,9 +2005,169 @@ def parse_marker(content: str) -> Optional[re.Match]:
     return MARKER_RE.search(content)
 
 
+def parse_metadata(
+    content: str, match: re.Match
+) -> Tuple[Optional[int], Optional[str], str]:
+    """Strip the marker definition tail and any consecutive metadata lines.
+
+    Returns ``(lease_until, ref, reader_text)``. Matches `parseLifecycle` in
+    `buzz-app-plugins/lifecycle/plugin.js` line for line.
+    """
+    rest = re.sub(r"\A:[ \t]*#", "", content[match.end():])
+    lease_until: Optional[int] = None
+    ref: Optional[str] = None
+    if rest.startswith("\n"):
+        lines = rest[1:].split("\n")
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            lease_match = LEASE_LINE_RE.match(line)
+            if lease_match:
+                lease_until = int(lease_match.group(1))
+                index += 1
+                continue
+            ref_match = REF_LINE_RE.match(line)
+            if ref_match:
+                ref = ref_match.group(1)
+                index += 1
+                continue
+            break
+        rest = "\n".join(lines[index:])
+    return lease_until, ref, rest.strip()
+
+
 def text_after_marker(content: str, match: re.Match) -> str:
-    """Return the reader text after a marker, without the definition tail."""
-    return re.sub(r"\A:[ \t]*#", "", content[match.end():]).strip()
+    """Return the reader text after a marker and its metadata definitions."""
+    return parse_metadata(content, match)[2]
+
+
+def parse_lifecycle_event(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not isinstance(event, dict):
+        return None
+    content = str(event.get("content") or "")
+    match = parse_marker(content)
+    if match is None:
+        return None
+    lease_until, ref, text = parse_metadata(content, match)
+    return {
+        "id": event_key(event),
+        "root": thread_root(event),
+        "phase": match.group(1) or "result",
+        "agent": match.group(2),
+        "update_id": match.group(3),
+        "created_at": event_time(event),
+        "lease_until": lease_until,
+        "ref": ref,
+        "text": text,
+    }
+
+
+def classify_thread(
+    entries: List[Dict[str, Any]], now: Optional[int] = None
+) -> Dict[str, Any]:
+    """Classify a thread's lifecycle entries chronologically.
+
+    Returns ``{entries, closing, state, lease_until, ref}`` where ``state`` is
+    one of ``closed``, ``blocked``, ``active``, ``stale``, or ``none``.
+    """
+    ordered = sorted(entries, key=lambda item: item["created_at"])
+    closing = None
+    for entry in ordered:
+        if entry["phase"] in CLOSING_PHASES:
+            closing = entry
+    ref = None
+    for entry in ordered:
+        if entry["ref"]:
+            ref = entry["ref"]
+    if closing is not None:
+        return {
+            "entries": ordered,
+            "closing": closing,
+            "state": "closed",
+            "lease_until": None,
+            "ref": ref,
+        }
+    if not any(entry["phase"] == "started" for entry in ordered):
+        return {
+            "entries": ordered,
+            "closing": None,
+            "state": "none",
+            "lease_until": None,
+            "ref": ref,
+        }
+    latest = ordered[-1]
+    if latest["phase"] == "blocked":
+        return {
+            "entries": ordered,
+            "closing": None,
+            "state": "blocked",
+            "lease_until": None,
+            "ref": ref,
+        }
+    explicit_lease = None
+    for entry in ordered:
+        if entry["phase"] in ("started", "progress") and entry["lease_until"] is not None:
+            explicit_lease = entry["lease_until"]
+    last_seen = latest["created_at"]
+    lease_until = (
+        explicit_lease
+        if explicit_lease is not None
+        else (last_seen + DEFAULT_LEASE_SECONDS if last_seen else None)
+    )
+    current = int(time.time()) if now is None else now
+    state = "active" if (lease_until is not None and current <= lease_until) else "stale"
+    return {
+        "entries": ordered,
+        "closing": None,
+        "state": state,
+        "lease_until": lease_until,
+        "ref": ref,
+    }
+
+
+def collect_open_threads(
+    events: List[Dict[str, Any]], now: Optional[int] = None
+) -> List[Dict[str, Any]]:
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for event in events:
+        parsed = parse_lifecycle_event(event)
+        if parsed is None:
+            continue
+        grouped.setdefault(parsed["root"], []).append(parsed)
+
+    current = int(time.time()) if now is None else now
+    open_threads = []
+    for root, entries in grouped.items():
+        info = classify_thread(entries, now=current)
+        if info["state"] not in ("active", "stale", "blocked"):
+            continue
+        ordered = info["entries"]
+        phases: List[str] = []
+        for entry in ordered:
+            if entry["phase"] not in phases:
+                phases.append(entry["phase"])
+        times = [entry["created_at"] for entry in ordered if entry["created_at"]]
+        start_entry = next(
+            entry for entry in ordered if entry["phase"] == "started"
+        )
+        open_threads.append(
+            {
+                "root": root,
+                "phases": phases,
+                "first_seen": min(times) if times else 0,
+                "last_seen": max(times) if times else 0,
+                "agent": start_entry["agent"],
+                "update_id": start_entry["update_id"],
+                "snippet": start_entry["text"][:120],
+                "state": info["state"],
+                "lease_until": info["lease_until"],
+                "ref": info["ref"],
+            }
+        )
+    open_threads.sort(
+        key=lambda thread: (thread["last_seen"] == 0, -thread["last_seen"])
+    )
+    return open_threads
 
 
 def thread_root(event: Dict[str, Any]) -> str:
@@ -2036,50 +2343,10 @@ def command_open(arguments: argparse.Namespace) -> int:
             config, channel_id, since=int(time.time()) - hours * 3600
         )
 
-    threads = {}
-    for event in events:
-        if not isinstance(event, dict):
-            continue
-        content = str(event.get("content") or "")
-        match = parse_marker(content)
-        if match is None:
-            continue
-        phase = match.group(1) or "result"
-        agent = match.group(2)
-        update_id = match.group(3)
-        seen = int(event.get("created_at") or 0)
-        root = thread_root(event)
-        thread = threads.setdefault(
-            root,
-            {
-                "root": root,
-                "phases": [],
-                "first_seen": seen,
-                "last_seen": seen,
-                "agent": agent,
-                "update_id": update_id,
-                "snippet": "",
-            },
-        )
-        if phase not in thread["phases"]:
-            thread["phases"].append(phase)
-        if seen:
-            thread["first_seen"] = min(thread["first_seen"], seen)
-            thread["last_seen"] = max(thread["last_seen"], seen)
-        if phase == "started" and not thread["snippet"]:
-            thread["agent"] = agent
-            thread["update_id"] = update_id
-            thread["snippet"] = text_after_marker(content, match)[:120]
-
-    open_threads = [
-        thread
-        for thread in threads.values()
-        if "started" in thread["phases"]
-        and not set(CLOSING_PHASES).intersection(thread["phases"])
-    ]
-    open_threads.sort(
-        key=lambda thread: (thread["last_seen"] == 0, -thread["last_seen"])
-    )
+    open_threads = collect_open_threads(events)
+    counts = {"active": 0, "stale": 0, "blocked": 0}
+    for thread in open_threads:
+        counts[thread["state"]] += 1
     print(
         json.dumps(
             {
@@ -2088,6 +2355,7 @@ def command_open(arguments: argparse.Namespace) -> int:
                 "reviewed": len(events),
                 "hours": hours if limit is None else None,
                 "truncated": truncated,
+                "counts": counts,
                 "open": open_threads,
             },
             indent=2,
@@ -2662,6 +2930,23 @@ def build_parser() -> argparse.ArgumentParser:
             lifecycle.add_argument("root_event_id")
         lifecycle.add_argument("content")
         lifecycle.add_argument("repo_id", nargs="?", default=None)
+        if phase in ("start", "progress"):
+            lifecycle.add_argument(
+                "--lease",
+                default=None,
+                help="Lease duration while this work counts as active (e.g. 30m, 4h, 1d)",
+            )
+            lifecycle.add_argument(
+                "--ref",
+                default=None,
+                help="Work reference key (e.g. mr:repo!42 or task:slug) for soft conflict checks",
+            )
+        if phase == "start":
+            lifecycle.add_argument(
+                "--force",
+                action="store_true",
+                help="Start even if another active thread already holds the same --ref",
+            )
         if phase in ("result", "blocked"):
             lifecycle.add_argument(
                 "--im-kanal",

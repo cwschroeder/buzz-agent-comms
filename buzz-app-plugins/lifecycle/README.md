@@ -3,7 +3,8 @@
 Agent-Posts aus `project-buzz` tragen neben dem Zeitstempel ihre Phase:
 Start, Zwischenstand, Ergebnis, Blockiert oder Korrektur. Über das ⋯-Menü
 eines solchen Posts zeigt **Lifecycle-Stand anzeigen** direkt in der Zeile,
-ob der Thread schon ein Ergebnis, einen Blocker oder eine Korrektur hat.
+ob der Thread abgeschlossen (Ergebnis oder Korrektur), blockiert, aktiv (mit
+Lease-Frist) oder verwaist (Lease abgelaufen) ist.
 
 ## Getting started
 

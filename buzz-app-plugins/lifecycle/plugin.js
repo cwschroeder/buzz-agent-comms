@@ -8,7 +8,10 @@ export const inject = ["react", "conversation"];
 // keeps a post that merely quotes a marker from getting a badge.
 const MARKER_RE =
   /^\s*\[AGENT-(?:ACTIVITY:(started|progress|blocked|correction)|RESULT):([a-z0-9][a-z0-9._-]{0,31}):([A-Za-z0-9][A-Za-z0-9._-]{0,63})\]/;
-const CLOSING_PHASES = ["result", "blocked", "correction"];
+const LEASE_LINE_RE = /^\[AGENT-LEASE:([1-9][0-9]{0,12})\]:[ \t]*#$/;
+const REF_LINE_RE = /^\[AGENT-REF:([A-Za-z0-9][A-Za-z0-9._:/!-]{0,127})\]:[ \t]*#$/;
+const CLOSING_PHASES = ["result", "correction"];
+const DEFAULT_LEASE_SECONDS = 4 * 3600;
 const LABELS = {
   started: "Start",
   progress: "Zwischenstand",
@@ -31,24 +34,51 @@ export function parseLifecycle(content) {
   const text = String(content ?? "");
   const match = MARKER_RE.exec(text);
   if (!match) return null;
+  // Same as parse_metadata / text_after_marker in project-buzz: drop the ": #"
+  // tail on the marker line and any consecutive metadata link definitions.
+  let rest = text.slice(match[0].length).replace(/^:[ \t]*#/, "");
+  let leaseUntil = null;
+  let ref = null;
+  if (rest.startsWith("\n")) {
+    const lines = rest.slice(1).split("\n");
+    let index = 0;
+    while (index < lines.length) {
+      const line = lines[index];
+      const leaseMatch = LEASE_LINE_RE.exec(line);
+      if (leaseMatch) {
+        leaseUntil = Number.parseInt(leaseMatch[1], 10);
+        index += 1;
+        continue;
+      }
+      const refMatch = REF_LINE_RE.exec(line);
+      if (refMatch) {
+        ref = refMatch[1];
+        index += 1;
+        continue;
+      }
+      break;
+    }
+    rest = lines.slice(index).join("\n");
+  }
   return {
     phase: match[1] ?? "result",
     agent: match[2],
     updateId: match[3],
-    // Same as text_after_marker in project-buzz: drop the ": #" definition tail.
-    text: text
-      .slice(match[0].length)
-      .replace(/^:[ \t]*#/, "")
-      .trim(),
+    leaseUntil,
+    ref,
+    text: rest.trim(),
   };
 }
 
 /**
- * Lifecycle state of one thread, by the rule `project-buzz open` uses: a
- * thread is closed once it holds a result, blocker or correction, and open
- * while it has a start and none of those.
+ * Lifecycle state of one thread, by the rule `project-buzz open` uses:
+ * - `closed`: holds a result or correction.
+ * - `blocked`: started, not closed, latest lifecycle phase is blocked.
+ * - `active`: started, not closed, lease still valid at `nowSeconds`.
+ * - `stale`: started, not closed, lease expired at `nowSeconds`.
+ * - `none`: no lifecycle start.
  */
-export function threadState(messages) {
+export function threadState(messages, nowSeconds = Math.floor(Date.now() / 1000)) {
   const entries = [];
   for (const message of messages) {
     const parsed = parseLifecycle(message.sourceContent ?? message.content);
@@ -60,11 +90,30 @@ export function threadState(messages) {
     .filter((entry) => CLOSING_PHASES.includes(entry.phase))
     .at(-1);
   const started = entries.some((entry) => entry.phase === "started");
-  return {
-    entries,
-    closing,
-    state: closing ? "closed" : started ? "open" : "none",
-  };
+  let ref = null;
+  for (const entry of entries) {
+    if (entry.ref) ref = entry.ref;
+  }
+  if (closing) {
+    return { entries, closing, state: "closed", leaseUntil: null, ref };
+  }
+  if (!started) {
+    return { entries, closing: undefined, state: "none", leaseUntil: null, ref };
+  }
+  const latest = entries.at(-1);
+  if (latest?.phase === "blocked") {
+    return { entries, closing: undefined, state: "blocked", leaseUntil: null, ref };
+  }
+  let explicitLease = null;
+  for (const entry of entries) {
+    if ((entry.phase === "started" || entry.phase === "progress") && entry.leaseUntil !== null) {
+      explicitLease = entry.leaseUntil;
+    }
+  }
+  const lastSeen = latest?.createdAt ?? 0;
+  const leaseUntil = explicitLease ?? (lastSeen ? lastSeen + DEFAULT_LEASE_SECONDS : null);
+  const state = leaseUntil !== null && nowSeconds <= leaseUntil ? "active" : "stale";
+  return { entries, closing: undefined, state, leaseUntil, ref };
 }
 
 function excerpt(text) {
@@ -138,12 +187,27 @@ export function apply(ctx) {
   }
 
   function summary(state) {
+    const refNote = state.ref ? ` (Ref: ${state.ref})` : "";
     if (state.state === "closed") {
       const { phase, agent, createdAt } = state.closing;
-      return `Abgeschlossen: ${LABELS[phase]} von ${agent}, ${format.itemTimestamp(createdAt, { withTime: true })}.`;
+      return `Abgeschlossen: ${LABELS[phase]} von ${agent}, ${format.itemTimestamp(createdAt, { withTime: true })}.${refNote}`;
     }
-    if (state.state === "open")
-      return "Offen: noch kein Ergebnis, kein Blocker und keine Korrektur.";
+    if (state.state === "blocked") {
+      const latest = state.entries.at(-1);
+      return `Blockiert von ${latest.agent}, ${format.itemTimestamp(latest.createdAt, { withTime: true })}: wartet auf Klärung oder Fortsetzung.${refNote}`;
+    }
+    if (state.state === "active") {
+      const until = state.leaseUntil
+        ? ` (Lease bis ${format.itemTimestamp(state.leaseUntil, { withTime: true })})`
+        : "";
+      return `Aktiv${until}: noch kein Ergebnis und keine Korrektur.${refNote}`;
+    }
+    if (state.state === "stale") {
+      const until = state.leaseUntil
+        ? ` seit ${format.itemTimestamp(state.leaseUntil, { withTime: true })}`
+        : "";
+      return `Verwaist: Lease abgelaufen${until}, noch kein Ergebnis.${refNote}`;
+    }
     return "Dieser Thread enthält keinen Lifecycle-Start.";
   }
 

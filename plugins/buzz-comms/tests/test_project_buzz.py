@@ -92,6 +92,21 @@ elif sys.argv[1:5] == ["--format", "compact", "users", "get"]:
                 if arg == "--pubkey" and args[index + 1] not in known:
                     profiles.append({"pubkey": args[index + 1], "display_name": "Agent"})
         print(json.dumps(profiles))
+elif sys.argv[1:3] == ["messages", "thread"]:
+    raw = os.environ.get("FAKE_BUZZ_MESSAGES", "[]")
+    args = sys.argv[1:]
+    target = args[args.index("--event") + 1] if "--event" in args else ""
+    events = json.loads(raw)
+    matched = []
+    for event in events:
+        if event.get("id") == target:
+            matched.append(event)
+            continue
+        tags = event.get("tags") or []
+        if any(isinstance(t, list) and len(t) >= 2 and t[0] == "e" and t[1] == target for t in tags):
+            matched.append(event)
+    matched.sort(key=lambda event: event.get("created_at", 0))
+    sys.stdout.buffer.write(json.dumps(matched, ensure_ascii=False).encode("utf-8"))
 elif sys.argv[1:3] == ["messages", "get"]:
     # The real CLI is a binary that writes UTF-8 bytes whatever its locale;
     # FAKE_BUZZ_MESSAGES may hold characters the invoking console cannot
@@ -2036,8 +2051,11 @@ class OpenView(HelperTestCase):
         with contextlib.redirect_stdout(stdout):
             self.assertEqual(0, self.run_cli(["open"]))
         payload = json.loads(stdout.getvalue())
-        open_ids = [entry["update_id"] for entry in payload["open"]]
-        self.assertEqual(["open-1-start"], open_ids)
+        by_id = {entry["update_id"]: entry for entry in payload["open"]}
+        self.assertEqual({"open-1-start", "block-1-start"}, set(by_id))
+        self.assertEqual("active", by_id["open-1-start"]["state"])
+        self.assertEqual("blocked", by_id["block-1-start"]["state"])
+        self.assertEqual({"active": 1, "stale": 0, "blocked": 1}, payload["counts"])
 
     def test_open_reads_the_definition_shape(self):
         self.messages(
@@ -2120,6 +2138,221 @@ class OpenView(HelperTestCase):
         self.assertEqual(0, self.run_cli(["open", "3"]))
         call = [c for c in self.calls() if c[:2] == ["messages", "get"]][0]
         self.assertEqual("3", call[call.index("--limit") + 1])
+
+    def test_open_classifies_active_stale_blocked_and_resumed_threads(self):
+        now = int(time.time())
+        events = [
+            {
+                "id": "t_active",
+                "tags": [],
+                "content": "[AGENT-ACTIVITY:started:claude.stratos:a-1]: #\n[AGENT-LEASE:{0}]: #\n[AGENT-REF:mr:repo!1]: #\n\nAktiv".format(
+                    now + 1800
+                ),
+                "created_at": now - 600,
+            },
+            {
+                "id": "t_stale",
+                "tags": [],
+                "content": "[AGENT-ACTIVITY:started:claude.stratos:s-1]: #\n[AGENT-LEASE:{0}]: #\n\nVerwaist".format(
+                    now - 60
+                ),
+                "created_at": now - 7200,
+            },
+            {
+                "id": "t_default_stale",
+                "tags": [],
+                "content": "[AGENT-ACTIVITY:started:claude.stratos:ds-1]: #\n\nAlt ohne Lease",
+                "created_at": now - 5 * 3600,
+            },
+            {
+                "id": "t_resumed",
+                "tags": [],
+                "content": "[AGENT-ACTIVITY:started:claude.stratos:r-1]: #\n\nStart",
+                "created_at": now - 3600,
+            },
+            {
+                "id": "t_resumed_b",
+                "tags": [["e", "t_resumed", "", "reply"]],
+                "content": "[AGENT-ACTIVITY:blocked:claude.stratos:r-1-b]: #\n\nWarte",
+                "created_at": now - 1800,
+            },
+            {
+                "id": "t_resumed_p",
+                "tags": [["e", "t_resumed", "", "reply"]],
+                "content": "[AGENT-ACTIVITY:progress:claude.stratos:r-1-p]: #\n[AGENT-LEASE:{0}]: #\n\nWeiter".format(
+                    now + 3600
+                ),
+                "created_at": now - 60,
+            },
+        ]
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(events)
+        payload = self.open_view(["open", "50"])
+        by_root = {entry["root"]: entry for entry in payload["open"]}
+        self.assertEqual("active", by_root["t_active"]["state"])
+        self.assertEqual("mr:repo!1", by_root["t_active"]["ref"])
+        self.assertEqual("Aktiv", by_root["t_active"]["snippet"])
+        self.assertEqual("stale", by_root["t_stale"]["state"])
+        self.assertEqual("stale", by_root["t_default_stale"]["state"])
+        self.assertEqual("active", by_root["t_resumed"]["state"])
+        self.assertEqual(now + 3600, by_root["t_resumed"]["lease_until"])
+        self.assertEqual({"active": 2, "stale": 2, "blocked": 0}, payload["counts"])
+
+
+class LeasesAndRefs(HelperTestCase):
+    def setUp(self):
+        super().setUp()
+        os.chdir(self.workspace)
+
+    def test_start_emits_invisible_lease_and_ref_definitions(self):
+        os.environ["FAKE_BUZZ_MESSAGES"] = "[]"
+        now = 1795900000
+        stdout = io.StringIO()
+        with mock.patch.object(project_buzz.time, "time", return_value=now):
+            with contextlib.redirect_stdout(stdout):
+                status = self.run_cli(
+                    ["start", "u-lease", "Beginne Umbau", "--lease", "2h", "--ref", "mr:repo!42"]
+                )
+        self.assertEqual(0, status)
+        sent = self.sent_content()
+        self.assertEqual(
+            "[AGENT-ACTIVITY:started:claude.stratos:u-lease]: #\n"
+            "[AGENT-LEASE:1795907200]: #\n"
+            "[AGENT-REF:mr:repo!42]: #\n\n"
+            "Beginne Umbau",
+            sent,
+        )
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(1795907200, receipt["lease_until"])
+        self.assertEqual("mr:repo!42", receipt["ref"])
+
+    def test_invalid_lease_and_ref_are_rejected(self):
+        for bad_lease in ("1m", "10d", "0h", "bald"):
+            with self.subTest(lease=bad_lease):
+                self.assertEqual(
+                    1, self.run_cli(["start", "u-bad", "Text", "--lease", bad_lease])
+                )
+        for bad_ref in ("mit leerzeichen", "[bracket]", ""):
+            with self.subTest(ref=bad_ref):
+                self.assertEqual(
+                    1, self.run_cli(["start", "u-bad-ref", "Text", "--ref", bad_ref])
+                )
+        self.assertEqual([], self.calls())
+
+    def test_active_ref_blocks_duplicate_start_until_forced_or_stale(self):
+        now = int(time.time())
+        root = "b" * 64
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": root,
+                    "tags": [],
+                    "content": "[AGENT-ACTIVITY:started:claude.tim:tim-1]: #\n"
+                    "[AGENT-LEASE:{0}]: #\n"
+                    "[AGENT-REF:mr:repo!42]: #\n\nArbeitet dran".format(now + 1800),
+                    "created_at": now - 120,
+                }
+            ]
+        )
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            status = self.run_cli(
+                ["start", "u-dup", "Zweiter Start", "--ref", "mr:repo!42"]
+            )
+        self.assertEqual(5, status)
+        self.assertIn("mr:repo!42", stderr.getvalue())
+        self.assertEqual([], [c for c in self.calls() if c[:2] == ["messages", "send"]])
+
+        # --force overrides an active conflict intentionally (and the failed
+        # attempt above must not have left a wedged lock for the same ID).
+        self.assertEqual(
+            0,
+            self.run_cli(
+                ["start", "u-dup", "Übernehme bewusst", "--ref", "mr:repo!42", "--force"]
+            ),
+        )
+        self.assertEqual(1, len([c for c in self.calls() if c[:2] == ["messages", "send"]]))
+
+        # Once the earlier thread's lease is expired (stale), takeover needs no --force.
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": root,
+                    "tags": [],
+                    "content": "[AGENT-ACTIVITY:started:claude.tim:tim-1]: #\n"
+                    "[AGENT-LEASE:{0}]: #\n"
+                    "[AGENT-REF:mr:repo!99]: #\n\nVerwaist".format(now - 60),
+                    "created_at": now - 7200,
+                }
+            ]
+        )
+        self.assertEqual(
+            0, self.run_cli(["start", "u-takeover", "Übernehme verwaist", "--ref", "mr:repo!99"])
+        )
+
+
+class PostCloseGuard(HelperTestCase):
+    def setUp(self):
+        super().setUp()
+        os.chdir(self.workspace)
+        self.root_id = "f" * 64
+        self.result_id = "e" * 64
+
+    def test_reply_to_closed_thread_is_refused_with_exit_5(self):
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": self.root_id,
+                    "tags": [],
+                    "content": "[AGENT-ACTIVITY:started:claude.tim:t-1]: #\n\nStart",
+                    "created_at": 100,
+                },
+                {
+                    "id": self.result_id,
+                    "tags": [["e", self.root_id, "", "reply"]],
+                    "content": "[AGENT-RESULT:claude.tim:t-1]: #\n\nGemergt.",
+                    "created_at": 200,
+                },
+            ]
+        )
+        for phase in ("progress", "blocked", "result"):
+            with self.subTest(phase=phase):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    status = self.run_cli(
+                        [phase, "late-" + phase, self.root_id, "Veraltete Rückfrage"]
+                    )
+                self.assertEqual(5, status)
+                self.assertIn("already closed", stderr.getvalue())
+                self.assertIn(self.result_id, stderr.getvalue())
+        self.assertEqual([], [c for c in self.calls() if c[:2] == ["messages", "send"]])
+
+    def test_reply_after_blocked_is_allowed(self):
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": self.root_id,
+                    "tags": [],
+                    "content": "[AGENT-ACTIVITY:started:claude.tim:t-2]: #\n\nStart",
+                    "created_at": 100,
+                },
+                {
+                    "id": "d" * 64,
+                    "tags": [["e", self.root_id, "", "reply"]],
+                    "content": "[AGENT-ACTIVITY:blocked:claude.tim:t-2-b]: #\n\nWarte auf Freigabe",
+                    "created_at": 200,
+                },
+            ]
+        )
+        self.assertEqual(
+            0,
+            self.run_cli(
+                ["progress", "t-2-p", self.root_id, "Freigabe liegt vor", "--lease", "1h"]
+            ),
+        )
+        self.assertEqual(
+            0, self.run_cli(["result", "t-2-r", self.root_id, "Abgeschlossen"])
+        )
+        self.assertEqual(2, len([c for c in self.calls() if c[:2] == ["messages", "send"]]))
 
 
 class SecretGuard(HelperTestCase):

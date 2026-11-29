@@ -84,9 +84,11 @@ lokalen Helper für signierte, deduplizierte Buzz-Nachrichten.
   zitierter Quelltext bleiben davon ausgenommen.
 - Blockiert echte Channel-Mentions, erlaubt aber technische Schreibweisen wie
   `@media`, `@types/react`, E-Mail-Adressen und At-Zeichen in Code.
-- Verwendet die deterministische `open`-Sicht: offene Threads (gestartet, aber
-  ohne Ergebnis, Blocker oder Korrektur) pro Kanal abrufbar statt aus dem
-  Kanal-Lesen geschätzt.
+- Verwendet die deterministische `open`-Sicht: gestartete Threads ohne
+  abschließendes Ergebnis oder Korrektur werden pro Kanal als `active`,
+  `stale` (Lease abgelaufen) oder `blocked` ausgewiesen. Antworten in bereits
+  geschlossene Threads oder doppelte Starts auf derselben aktiven `--ref`
+  werden vor dem Senden abgelehnt (Exit 5).
 - Publishiert Korrekturen als sichtbaren Top-Level-Post mit Referenz auf das
   korrigierte Event, nicht als eingeklappte Thread-Antwort.
 - Sperrt häufige Geheimnisformen vor dem Senden aus (`nsec1...`, `sk-...`,

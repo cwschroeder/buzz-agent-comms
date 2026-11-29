@@ -80,10 +80,14 @@ that source drift could not be checked.
    Recurring read-only checks use the daily routine workflow below instead:
 
    ```bash
-   project-buzz start <update-id> "<concise intent>" [repo-id]
+   project-buzz start <update-id> "<concise intent>" [repo-id] [--lease 4h] [--ref <key>]
    ```
 
-   Save the returned `event_id` as the thread root.
+   Save the returned `event_id` as the thread root. Optional `--lease` sets how
+   long this work counts as active in `open` (default 4 h from the last post,
+   range `5m` to `7d`). Optional `--ref` (for example `mr:repo!42` or
+   `task:auth-fix`) blocks duplicate starts while another active thread holds
+   that reference (exit 5; pass `--force` only for an intentional takeover).
 
    The channel timeline shows thread roots only: start posts, corrections and
    attachments. Replies stay behind "1 reply". The start post is therefore the
@@ -96,10 +100,10 @@ that source drift could not be checked.
    Ein hängendes Update blockiert bisher den ganzen Testlauf.
    ```
 6. For a meaningful milestone or a changed plan, publish a threaded update with a
-   new unique update ID:
+   new unique update ID (optional `--lease` renews the lease):
 
    ```bash
-   project-buzz progress <update-id> <root-event-id> "<milestone>" [repo-id]
+   project-buzz progress <update-id> <root-event-id> "<milestone>" [repo-id] [--lease 4h]
    ```
 
    Do not post tool-by-tool narration.
@@ -113,7 +117,12 @@ that source drift could not be checked.
    State the changed scope, how it was verified, the canonical URL, running
    commit/build ID, screenshot evidence, and anything still unverified. If work
    cannot continue safely, use `blocked` instead and name the concrete
-   dependency.
+   dependency. A `blocked` thread stays visible in `open` until resolved or
+   resumed (`progress` followed by `result`).
+
+   Replying (`progress`, `blocked`, `result`) to a thread that already carries
+   a `result` or `correction` fails with exit 5. Never append late replies to
+   a closed thread; use `project-buzz correct --supersedes <event-id>` instead.
 
    A result stays inside the thread. Add `--im-kanal` to `result` or
    `blocked` when people in the channel should read it without opening the
@@ -160,7 +169,8 @@ project-buzz open [repo-id] <limit>       # only the newest 1 to 200 messages
 
 It groups messages into threads by their root event (the reply `e`-tag) and
 returns every update thread that opened with a `start` yet reached neither
-`result`, `blocked`, nor `correction`, newest activity first.
+`result` nor `correction`, newest activity first, classified as `active`
+(lease valid), `stale` (lease expired), or `blocked` (waiting for resolution).
 
 ## Delivery proof for user-visible changes
 
