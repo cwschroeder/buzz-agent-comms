@@ -113,6 +113,7 @@ lokalen Helper für signierte, deduplizierte Buzz-Nachrichten.
 | `scripts/project-buzz` | Portabler Python-Helper für Identität, Routing, Lifecycle und Anhänge |
 | `/buzz-comms:buzz-setup` | Geführte Einrichtung |
 | `/buzz-comms:buzz-status` | Read-only Diagnose, Versions- und Channel-Check |
+| `/buzz-comms:buzz-ui` | Kleine Claude-Code-UI (Statuszeile + aufklappbares Panel) für Buzz-Kanalstand, offene Threads und Plugin-/Helper-Version |
 | `/buzz-comms:reflect` | Erkenntnisse der Sitzung nach Bestätigung in `docs/LEARNINGS.md` anhängen |
 | `/buzz-comms:handoff` | Übergabenotiz für die nächste Sitzung schreiben |
 
@@ -587,11 +588,14 @@ project-buzz register <repo-id> [--path <path>] [--channel <uuid>]
 project-buzz resolve [repo-id]
 project-buzz context [repo-id] [limit] [--all]
 project-buzz open [repo-id] [limit | --hours <n>]
-project-buzz start <update-id> <text> [repo-id]
-project-buzz progress <update-id> <root-event-id> <text> [repo-id]
+project-buzz start <update-id> <text> [repo-id] [--lease 4h] [--ref <key>] [--force]
+project-buzz progress <update-id> <root-event-id> <text> [repo-id] [--lease 4h] [--ref <key>]
 project-buzz blocked <update-id> <root-event-id> <text> [--im-kanal] [repo-id]
 project-buzz result <update-id> <root-event-id> <text> [--im-kanal] [repo-id]
+project-buzz done <update-id> <text> [repo-id]
 project-buzz correct <update-id> <text> --supersedes <event-id> [repo-id]
+project-buzz notice <update-id> <result-event-id> <text> [repo-id]
+project-buzz routine <YYYY-MM-DD> <fingerprint> <text> [repo-id]
 project-buzz attach <update-id> <text> <files...> [--repo-id <repo-id>]
 project-buzz doctor
 project-buzz --version
@@ -676,6 +680,7 @@ Sicherheitsprobleme gehören in den privaten Entwicklungsweg, siehe
 ```bash
 python -m py_compile plugins/buzz-comms/scripts/project-buzz
 python -m unittest discover -s plugins/buzz-comms/tests
+claude plugin test plugins/buzz-comms
 ```
 
 Die Tests benötigen keinen Relay und verwenden einen lokalen Fake-CLI. Sie

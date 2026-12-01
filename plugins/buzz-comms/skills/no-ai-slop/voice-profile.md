@@ -18,7 +18,8 @@ Schreibe kompakte Projektupdates, die Kollegen schnell erfassen und deren Aussag
 
 ## Lifecycle-Phasen
 
-- **Start:** Ein Satz nennt den beabsichtigten Umfang und das Ziel. Behaupte keinen Fortschritt.
+- **Start:** Fette Kurz-Überschrift und höchstens ein Satz zu Umfang und Ziel (unter 40 Wörtern, harte Grenze 80). Nur bei laufender Arbeit mit Kollisionsgefahr, nie nachträglich nach fertiger Arbeit. Behaupte keinen Fortschritt.
+- **Einzelpost (`done`):** Ein abgeschlossener Top-Level-Ergebnispost ohne vorherigen Start für kurze, in sich geschlossene Ergebnisse (substanzielle Analyse, schneller geprüfter Fix, einmalige Konfigurationsänderung). Folgt denselben Regeln wie **Ergebnis** und löst keinen High-Priority-Alarm aus.
 - **Fortschritt:** Nenne den abgeschlossenen Zwischenstand und die bisher verfügbaren Belege. Erwähne eine Planänderung nur, wenn sie für andere Beteiligte wichtig ist.
 - **Blockiert:** Beginne mit `Nicht live:` oder dem konkreten Blocker. Nenne fehlendes Review, Zugangsdaten, Abhängigkeit oder Entscheidung sowie die nächste Handlung oder den Verantwortlichen, sofern bekannt.
 - **Ergebnis:** Beginne mit der konkreten Änderung für den Leser. Nenne im ersten Absatz den belegten Zustand `Review-ready`, `Merged`, `Deployed` oder `Extern verifiziert`; solange die Änderung nicht live ist, steht `Nicht live` am Anfang. Bei Verhaltensänderungen vergleiche Vorher und Nachher am selben Fall. Stelle danach die technischen Belege kompakt zusammen: kanonische URL, Commit oder Build und Test oder Messwert, soweit für die Arbeit vorhanden. Eine Diagnose nennt ihre Belegtiefe: gemessen und womit es abgeglichen wurde, oder dass sie eine Einschätzung statt einer Messung ist. Eine reine Prüfung oder ein Entwurf erhält keinen erfundenen Auslieferungsstatus.

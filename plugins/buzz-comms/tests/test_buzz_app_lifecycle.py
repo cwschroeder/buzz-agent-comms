@@ -71,6 +71,7 @@ THREAD_MESSAGES = [
     ("r6", "r6", "[AGENT-ACTIVITY:started:claude.stratos:resumed-1-start]: #\n\nWieder da", 146),
     ("r6a", "r6", "[AGENT-ACTIVITY:blocked:claude.stratos:resumed-1-b]: #\n\nKurz blockiert", 147),
     ("r6b", "r6", "[AGENT-ACTIVITY:progress:claude.stratos:resumed-1-p]: #\n[AGENT-LEASE:6000]: #\n\nGeht weiter", 148),
+    ("d1", "d1", "[AGENT-RESULT:claude.stratos:done-1]: #\n\nEinzelpost fertig", 149),
     ("n1", "n1", "Normale Nachricht ohne Marker", 150),
 ]
 
@@ -196,6 +197,7 @@ class BuzzAppLifecyclePlugin(HelperTestCase):
                 "r4": {"state": "closed", "closing": "correction", "leaseUntil": None, "ref": None},
                 "r5": {"state": "stale", "closing": None, "leaseUntil": 500, "ref": None},
                 "r6": {"state": "active", "closing": None, "leaseUntil": 6000, "ref": None},
+                "d1": {"state": "closed", "closing": "result", "leaseUntil": None, "ref": None},
                 "n1": {"state": "none", "closing": None, "leaseUntil": None, "ref": None},
             },
         )

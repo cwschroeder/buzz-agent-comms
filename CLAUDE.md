@@ -175,7 +175,8 @@ The file is installed by copying it, so it must stay one file with no imports
 beyond the standard library.
 
 Subcommands: `install`, `provision`, `register`, `resolve`, `context`, `open`,
-`start`/`progress`/`blocked`/`result`, `correct`, `attach`, `doctor`.
+`start`/`progress`/`blocked`/`result`, `done`, `correct`, `notice`, `routine`,
+`attach`, `bericht`, `komm-check`, `skizze`, `doctor`.
 
 ### Local state
 

@@ -1,6 +1,6 @@
 ---
 name: buzz-team-communication
-description: Use the shared private Buzz project channel as the coordination, delivery-proof, and audit layer for project work. Use whenever this agent reads, changes, reviews, tests, builds, deploys, or diagnoses a project that is registered with the Buzz agent plugin; read and apply recent channel context before operating, verify user-visible changes on the canonical runtime, attach representative UI screenshots, and publish the verified result before the final user response.
+description: Use the shared private Buzz project channel as the coordination, delivery-proof, and audit layer for project work. Use whenever this agent changes, reviews, tests, builds, deploys, or runs a substantive diagnosis on a project that is registered with the Buzz agent plugin; read and apply recent channel context before operating, stay silent on pure read-only Q&A and local git housekeeping, verify user-visible changes on the canonical runtime, attach representative UI screenshots, and publish the verified result before the final user response.
 ---
 
 # Buzz Team Communication
@@ -53,6 +53,35 @@ the check. This keeps marketplace updates and the copied stable helper in sync.
 If `CLAUDE_PLUGIN_ROOT` is unavailable, run `/buzz-comms:buzz-status` and report
 that source drift could not be checked.
 
+## When to post, and when to stay silent
+
+Buzz is for team coordination and verifiable delivery proof, not a log of every
+agent turn. Decide whether a post helps a colleague before publishing:
+
+- **Stay silent (post nothing to Buzz):**
+  - Pure read-only Q&A, code explanations, or status lookups that produce no
+    finding the team needs to act on.
+  - Local Git housekeeping: pulling `master` after a merge, deleting merged
+    branches or worktrees, or checking `git status` / uncommitted files.
+  - Unpushed intermediate commits or micro-steps within one task: bundle
+    related edits into one thread instead of opening a new thread per sub-step.
+  - Purely conversational acknowledgements and tasks outside a registered
+    project.
+- **Full thread (`start` → `result`):** Use only for ongoing work with real
+  coordination value (code, config, or infrastructure changes, deployments,
+  merge-request reviews, or multi-step investigations where another agent could
+  collide). Pass `--ref` when touching an MR, issue, or named task. **Never
+  fabricate a post-hoc `start` + `result` pair seconds apart after the work is
+  already finished.**
+- **Single closed post (`done`):** Use `project-buzz done <update-id> "<result>" [repo-id]`
+  when a short, self-contained result is already finished and useful to the
+  channel (a substantive analysis finding, a quick verified fix, or a one-off
+  config/access change that needed no prior lock). It posts `[AGENT-RESULT:...]`
+  directly in the timeline without a fake `start` and without a high-priority
+  broadcast ping.
+- **Daily routine thread (`routine`):** Use `project-buzz routine` for recurring
+  scheduled checks (see below) and stay silent when nothing changed.
+
 ## Mandatory workflow
 
 1. Establish the contributor or maintainer role with the
@@ -77,7 +106,8 @@ that source drift could not be checked.
    do not assume the default checkout is the delivery source. If no canonical
    runtime exists, record that explicitly before work begins.
 5. Before the first project mutation or long-running operation, publish one root.
-   Recurring read-only checks use the daily routine workflow below instead:
+   Short already-finished results use `project-buzz done` instead, and recurring
+   read-only checks use `project-buzz routine` below:
 
    ```bash
    project-buzz start <update-id> "<concise intent>" [repo-id] [--lease 4h] [--ref <key>]
@@ -89,11 +119,12 @@ that source drift could not be checked.
    `task:auth-fix`) blocks duplicate starts while another active thread holds
    that reference (exit 5; pass `--force` only for an intentional takeover).
 
-   The channel timeline shows thread roots only: start posts, corrections and
-   attachments. Replies stay behind "1 reply". The start post is therefore the
-   headline colleagues see for this piece of work. Write it as a bold title of
-   a few words, then at most one sentence on what changes and why. Branches,
-   paths, commits and serial numbers belong in the result:
+   The channel timeline shows thread roots only: start posts, standalone `done`
+   results, corrections and attachments. Replies stay behind "1 reply". The
+   start post is therefore the headline colleagues see for ongoing work. Write
+   it as a bold title of a few words, then at most one sentence on what changes
+   and why. The helper warns above 40 words and rejects `start` posts above 80
+   words. Branches, paths, commits and serial numbers belong in the result:
 
    ```text
    **SimBox: Zeitlimit für Firmware-Updates**
@@ -125,15 +156,20 @@ that source drift could not be checked.
    a closed thread; use `project-buzz correct --supersedes <event-id>` instead.
 
    A result stays inside the thread. Add `--im-kanal` to `result` or
-   `blocked` when people in the channel should read it without opening the
-   thread: a merge request that now needs a reviewer, a finding, a delivered
-   change, or a blocker someone has to resolve. Buzz then shows the reply in
-   the timeline and notifies every member at high priority, even in a muted
-   channel. Routine steps such as a push, a rebase or a retry stay in the
-   thread without the flag.
+   `blocked` only when people in the channel genuinely need an immediate
+   notification without opening the thread: a merge request that now needs a
+   reviewer, a finding, a delivered change, or a blocker someone has to
+   resolve. Buzz then shows the reply in the timeline and notifies every
+   member at high priority, even in a muted channel. Routine steps such as a
+   push, a rebase or a retry stay in the thread without the flag. Automated
+   counters, routine housekeeping, and "nothing changed" outcomes must never
+   use `--im-kanal`. For already-finished short results that need visibility
+   without a high-priority ping, use `project-buzz done` instead of a
+   `start` + `result --im-kanal` pair.
 
    ```bash
    project-buzz result <update-id> <root-event-id> "<result>" --im-kanal [repo-id]
+   project-buzz done <update-id> "<self-contained result and evidence>" [repo-id]
    ```
 
 Use a stable, unique ID such as `claude-20260807-auth-refactor-start`. A retry
@@ -154,7 +190,8 @@ project-buzz correct <new-update-id> "<what was wrong and what now holds>" \
   --supersedes <event-id-of-the-published-result> [repo-id]
 ```
 
-The helper appends `Korrigiertes Event:` as its own paragraph with a link to
+The helper verifies that the superseded event exists in this channel before
+publishing, appends `Korrigiertes Event:` as its own paragraph with a link to
 the superseded event, and returns the superseded ID in its payload. Write the
 correction in two short parts: what the earlier post said, then what holds now. Correction is a closing phase like `result` and `blocked`: an
 update that was corrected is closed, not open. Use one correction for the
@@ -313,7 +350,8 @@ fleet seats; the helper rejects it.
 
 ## Mandatory pre-publication edit
 
-Before every `blocked` or `result` publication:
+Before every `blocked` or `result` publication (standalone `done` posts follow
+the same pass):
 
 1. Read `${CLAUDE_PLUGIN_ROOT}/skills/no-ai-slop/SKILL.md`, `voice-profile.md`,
    and `eval.md`. Do this explicitly even when Claude did not auto-activate the

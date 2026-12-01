@@ -1150,6 +1150,11 @@ class Install(HelperTestCase):
         self.assertEqual(project_buzz.HELPER_VERSION, marketplace["metadata"]["version"])
         self.assertEqual(project_buzz.HELPER_VERSION, marketplace["plugins"][0]["version"])
         self.assertEqual(project_buzz.HELPER_VERSION, plugin["version"])
+        ui_source = (SCRIPTS.parent / "hooks" / "buzz-ui.ts").read_text(encoding="utf-8")
+        self.assertIn(
+            "export const PLUGIN_VERSION = '{0}'".format(project_buzz.HELPER_VERSION),
+            ui_source,
+        )
 
 
 class RelayMembershipDiagnostics(HelperTestCase):
@@ -1346,6 +1351,21 @@ class PolicyContract(unittest.TestCase):
         self.assertNotIn("/plugin install superpowers", readme)
         self.assertIn("/plugin uninstall superpowers@claude-plugins-official", readme)
         self.assertTrue((skill_root / "bro" / "SKILL.md").is_file())
+
+    def test_skill_defines_when_to_stay_silent_and_done_command(self):
+        skill = (
+            SCRIPTS.parent / "skills" / "buzz-team-communication" / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        flat = " ".join(skill.split())
+        self.assertNotIn("whenever this agent reads,", flat)
+        for phrase in (
+            "## When to post, and when to stay silent",
+            "Local Git housekeeping",
+            "Never fabricate a post-hoc `start` + `result` pair",
+            "project-buzz done",
+            "must never use `--im-kanal`",
+        ):
+            self.assertIn(phrase, flat)
 
     def test_review_ready_requires_a_request_url_on_the_authoritative_forge(self):
         """A pushed branch without a merge request is not review-ready.
@@ -1788,9 +1808,27 @@ class CorrectionPhase(HelperTestCase):
     def setUp(self):
         super().setUp()
         os.chdir(self.workspace)
+        self.superseded = "a" * 64
+        self.reply_event = "b" * 64
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": self.superseded,
+                    "content": "[AGENT-ACTIVITY:started:claude.stratos:orig-1]: #\n\nStart",
+                    "tags": [],
+                    "created_at": 1000,
+                },
+                {
+                    "id": self.reply_event,
+                    "content": "[AGENT-RESULT:claude.stratos:orig-1]: #\n\nErgebnis",
+                    "tags": [["e", self.superseded, "", "reply"]],
+                    "created_at": 1060,
+                },
+            ]
+        )
 
     def test_correction_marker_is_top_level_with_superseded_reference(self):
-        superseded = "a" * 64
+        superseded = self.superseded
         self.assertEqual(
             0,
             self.run_cli(
@@ -1834,8 +1872,38 @@ class CorrectionPhase(HelperTestCase):
         )
         self.assertEqual([], self.calls())
 
+    def test_correction_rejects_unknown_superseded_event(self):
+        missing = "9" * 64
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            status = self.run_cli(
+                [
+                    "correct",
+                    "corr-missing",
+                    "Korrektur auf unbekanntes Event.",
+                    "--supersedes",
+                    missing,
+                ]
+            )
+        self.assertEqual(1, status)
+        self.assertIn("was not found in this channel", err.getvalue())
+        self.assertEqual([], [c for c in self.calls() if c[:2] == ["messages", "send"]])
+
+    def test_correction_accepts_reply_event_id(self):
+        status = self.run_cli(
+            [
+                "correct",
+                "corr-reply",
+                "Ergebnis im Thread korrigiert.",
+                "--supersedes",
+                self.reply_event,
+            ]
+        )
+        self.assertEqual(0, status)
+        self.assertIn(self.reply_event, self.sent_content())
+
     def test_correction_is_deduplicated(self):
-        superseded = "a" * 64
+        superseded = self.superseded
         arguments = ["correct", "corr-3", "Text", "--supersedes", superseded]
         self.assertEqual(0, self.run_cli(arguments))
         self.assertEqual(0, self.run_cli(arguments))
@@ -1845,7 +1913,7 @@ class CorrectionPhase(HelperTestCase):
     def test_correction_has_no_channel_flag(self):
         with self.assertRaises(SystemExit):
             self.run_cli(
-                ["correct", "corr-5", "Text", "--supersedes", "a" * 64, "--im-kanal"]
+                ["correct", "corr-5", "Text", "--supersedes", self.superseded, "--im-kanal"]
             )
         self.assertEqual([], self.calls())
 
@@ -1853,6 +1921,93 @@ class CorrectionPhase(HelperTestCase):
         with self.assertRaises(SystemExit):
             self.run_cli(["correct", "corr-4", "Text"])
         self.assertEqual([], self.calls())
+
+
+class StandaloneDone(HelperTestCase):
+    def setUp(self):
+        super().setUp()
+        os.chdir(self.workspace)
+
+    def test_done_posts_closed_top_level_result_without_broadcast(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            status = self.run_cli(
+                ["done", "done-1", "**Analyse:** Kein Handlungsbedarf bei PR 42."]
+            )
+        self.assertEqual(0, status)
+        send = [c for c in self.calls() if c[:2] == ["messages", "send"]][0]
+        self.assertNotIn("--reply-to", send)
+        self.assertNotIn("--broadcast", send)
+        content = self.sent_content()
+        self.assertTrue(
+            content.startswith("[AGENT-RESULT:claude.stratos:done-1]: #\n\n")
+        )
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual("result", payload["phase"])
+
+    def test_done_is_deduplicated_and_separate_from_threaded_result(self):
+        self.assertEqual(0, self.run_cli(["done", "same-id", "Einzelpost fertig."]))
+        self.assertEqual(0, self.run_cli(["done", "same-id", "Einzelpost fertig."]))
+        self.assertEqual(
+            0,
+            self.run_cli(["result", "same-id", "b" * 64, "Thread-Ergebnis."]),
+        )
+        sends = [c for c in self.calls() if c[:2] == ["messages", "send"]]
+        self.assertEqual(2, len(sends))
+
+    def test_done_has_no_broadcast_flag(self):
+        with self.assertRaises(SystemExit):
+            self.run_cli(["done", "done-2", "Text", "--im-kanal"])
+        self.assertEqual([], self.calls())
+
+    def test_done_is_closed_in_open_view(self):
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": "e" * 64,
+                    "content": "[AGENT-RESULT:claude.stratos:done-1]: #\n\nFertig.",
+                    "tags": [],
+                    "created_at": int(time.time()) - 60,
+                }
+            ]
+        )
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(0, self.run_cli(["open"]))
+        report = json.loads(stdout.getvalue())
+        self.assertEqual([], report["open"])
+        self.assertEqual({"active": 0, "stale": 0, "blocked": 0}, report["counts"])
+
+
+class StartLengthGuard(HelperTestCase):
+    def setUp(self):
+        super().setUp()
+        os.chdir(self.workspace)
+
+    def test_start_over_80_words_is_rejected(self):
+        long_start = "**Titel**\n\n" + " ".join("wort" for _ in range(85)) + "."
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            status = self.run_cli(["start", "long-start-1", long_start])
+        self.assertEqual(1, status)
+        self.assertIn("buzz-start", err.getvalue())
+        self.assertEqual([], self.calls())
+
+    def test_start_over_80_words_allowed_with_komm_lang(self):
+        long_start = "**Titel**\n\n" + " ".join("wort" for _ in range(85)) + "."
+        os.environ["KOMM_LANG"] = "Begründung für den Test"
+        self.addCleanup(os.environ.pop, "KOMM_LANG", None)
+        self.assertEqual(0, self.run_cli(["start", "long-start-2", long_start]))
+        self.assertEqual(1, len([c for c in self.calls() if c[:2] == ["messages", "send"]]))
+
+    def test_start_between_41_and_80_words_warns_only(self):
+        medium_start = "**Titel**\n\n" + " ".join("wort" for _ in range(50)) + "."
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            status = self.run_cli(["start", "med-start-1", medium_start])
+        self.assertEqual(0, status)
+        self.assertIn("komm-check Hinweis", err.getvalue())
+        self.assertIn("buzz-start", err.getvalue())
 
 
 class OwnerMode(HelperTestCase):
@@ -1953,10 +2108,35 @@ class OwnerMode(HelperTestCase):
     def test_another_repo_or_command_is_refused(self):
         self.assertEqual(1, self.owner(["start", "u-1", "Beginne", "beta"])[0])
         self.assertEqual(1, self.owner(["doctor"])[0])
-        self.assertEqual(1, self.owner(["routine", "2026-11-08", "a" * 16, "Text"])[0])
+        self.assertEqual(1, self.owner(["attach", "u-a", "Text", "/tmp/x.png"])[0])
         os.environ["BUZZ_COMMS_OWNER_AGENT"] = "Codex Agent"
         self.assertEqual(1, self.owner(["start", "u-1", "Beginne"])[0])
         self.assertEqual([], self.calls())
+
+    def test_owner_routine_groups_findings_and_deduplicates(self):
+        status1, out1 = self.owner(["routine", "2026-11-29", "a" * 16, "Neuer Befund."])
+        status2, out2 = self.owner(["routine", "2026-11-29", "a" * 16, "Neuer Befund."])
+        self.assertEqual(0, status1)
+        self.assertEqual(0, status2)
+        self.assertTrue(json.loads(out2).get("duplicate"))
+        sends = [c for c in self.calls() if c[:2] == ["messages", "send"]]
+        self.assertEqual(2, len(sends))
+        self.assertNotIn("--reply-to", sends[0])
+        self.assertIn("--reply-to", sends[1])
+        self.assertTrue((self.locks.parent / "routines").is_dir())
+        self.assertFalse((self.root / "empty-home").exists())
+
+    def test_owner_done_and_notice_work(self):
+        status1, out1 = self.owner(["done", "done-o1", "Kurzer Fund ohne Start."])
+        self.assertEqual(0, status1)
+        self.assertEqual("result", json.loads(out1)["phase"])
+        status2, _ = self.owner(["notice", "not-o1", "b" * 64, "Hinweis auf Ergebnis."])
+        self.assertEqual(0, status2)
+        sends = [c for c in self.calls() if c[:2] == ["messages", "send"]]
+        self.assertEqual(2, len(sends))
+        self.assertNotIn("--reply-to", sends[0])
+        self.assertNotIn("--broadcast", sends[0])
+        self.assertNotIn("--broadcast", sends[1])
 
     def test_reads_need_no_seat(self):
         os.environ.pop("BUZZ_COMMS_OWNER_AGENT")

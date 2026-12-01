@@ -82,7 +82,7 @@ CONTEXT_DEFAULT_LIMIT = 20
 OPEN_DEFAULT_HOURS = 168
 
 MAX_CONTENT = 16000
-HELPER_VERSION = "0.36.0"
+HELPER_VERSION = "0.38.0"
 FORBIDDEN_IN_CONTENT = ("[PILOT-", "[AGENT-", "[FABRIK-AUFTRAG:", "[FABRIK-ERGEBNIS:")
 LIFECYCLE_PHASES = ("start", "progress", "blocked", "result")
 GERMAN_ASCII_SUBSTITUTION_RE = re.compile(
@@ -190,7 +190,7 @@ OWNER_VARIABLES = (
     "BUZZ_AUTH_TAG",
 )
 OWNER_READS = ("context", "open")
-OWNER_COMMANDS = OWNER_READS + ("start", "progress", "blocked", "result", "correct")
+OWNER_COMMANDS = OWNER_READS + ("start", "progress", "blocked", "result", "done", "correct", "notice", "routine")
 OWNER: Optional[Dict[str, str]] = None
 
 
@@ -941,6 +941,7 @@ def validate_root_event(event_id: str) -> str:
 KOMM_PROFILES = {
     "jira": {"warn": 80, "limit": 160},
     "buzz": {"warn": 150, "limit": 300},
+    "buzz-start": {"warn": 40, "limit": 80},
 }
 KOMM_PARAGRAPH_WARN = 60
 KOMM_FIRST_LINE_WARN = 25
@@ -949,11 +950,11 @@ KOMM_FIRST_LINE_WARN = 25
 def komm_prose(content: str, profile: str = "jira") -> str:
     """Reduce the text to what the length check should count.
 
-    On Buzz every character renders, so the buzz profile returns the text
+    On Buzz every character renders, so the buzz profiles return the text
     unchanged: code fences, URLs and link syntax all count there. Jira folds
     <details> and hides code, so the jira profile drops them before counting.
     """
-    if profile == "buzz":
+    if profile in ("buzz", "buzz-start"):
         return content
     text = re.sub(r"<details>.*?</details>", " ", content, flags=re.S | re.I)
     text = strip_code_regions(text)
@@ -1015,15 +1016,24 @@ def komm_check(content: str, profile: str, reason: str = "") -> Tuple[List[str],
     errors = []  # type: List[str]
     warnings = []  # type: List[str]
     if words > limits["limit"] and not reason.strip():
-        errors.append(
-            "{0} Wörter, Grenze {1} ({2}). Kürzen: Antwort zuerst, Rückfragen "
-            "nummeriert, Längeres {3} oder verlinken. Wer "
-            "bewusst länger schreibt, nennt den Grund mit --lang \"<Grund>\" "
-            "(Lifecycle: KOMM_LANG).".format(
-                words, limits["limit"], profile,
-                "als Datei anhängen" if profile == "buzz" else "einklappen (<details>)",
+        if profile == "buzz-start":
+            errors.append(
+                "{0} Wörter, Grenze {1} (buzz-start). Ein Start-Post trägt nur "
+                "eine fette Kurz-Überschrift und höchstens einen Satz; Details "
+                "gehören ins Ergebnis. Ausnahme: KOMM_LANG.".format(
+                    words, limits["limit"]
+                )
             )
-        )
+        else:
+            errors.append(
+                "{0} Wörter, Grenze {1} ({2}). Kürzen: Antwort zuerst, Rückfragen "
+                "nummeriert, Längeres {3} oder verlinken. Wer "
+                "bewusst länger schreibt, nennt den Grund mit --lang \"<Grund>\" "
+                "(Lifecycle: KOMM_LANG).".format(
+                    words, limits["limit"], profile,
+                    "als Datei anhängen" if profile == "buzz" else "einklappen (<details>)",
+                )
+            )
     elif words > limits["warn"]:
         warnings.append(
             "{0} Wörter, Richtwert {1} ({2}){3}.".format(
@@ -1060,7 +1070,7 @@ def komm_check(content: str, profile: str, reason: str = "") -> Tuple[List[str],
         )
     if re.search(r"\s[—–]\s|—", prose):
         warnings.append("Gedankenstrich im Text: Komma, Punkt oder Klammer nehmen.")
-    if profile == "buzz" and re.search(r"<(details|summary)\b", content, flags=re.I):
+    if profile in ("buzz", "buzz-start") and re.search(r"<(details|summary)\b", content, flags=re.I):
         warnings.append(
             "Buzz zeigt <details> als Text an und klappt nichts ein. Belege als "
             "Liste unter einer Überschrift, Langes als Datei anhängen oder verlinken."
@@ -1099,7 +1109,7 @@ def report_komm_check(content: str, profile: str, reason: str = "") -> None:
         raise UserError("komm-check: " + " ".join(errors))
 
 
-def validate_content(content: str) -> str:
+def validate_content(content: str, profile: str = "buzz") -> str:
     if not content or len(content) > MAX_CONTENT:
         raise UserError(
             "Buzz project update must contain 1-{0} characters "
@@ -1135,7 +1145,7 @@ def validate_content(content: str) -> str:
                 ", ".join(secret_hits)
             )
         )
-    report_komm_check(content, "buzz", os.environ.get("KOMM_LANG", ""))
+    report_komm_check(content, profile, os.environ.get("KOMM_LANG", ""))
     return content
 
 
@@ -1402,6 +1412,30 @@ def ensure_ref_free(
             )
 
 
+def ensure_event_exists(
+    config: Dict[str, Any], channel_id: str, event_id: str
+) -> None:
+    """Verify that a superseded event exists in this channel before linking it."""
+    try:
+        events = read_thread(config, channel_id, event_id)
+    except UserError as error:
+        if "not_found" in str(error) or "not found" in str(error).lower():
+            raise UserError(
+                "Superseded event {0} was not found in this channel. "
+                "Check the event ID before publishing a correction.".format(
+                    event_id[:12]
+                )
+            )
+        raise
+    if not any(event_key(event) == event_id for event in events):
+        raise UserError(
+            "Superseded event {0} was not found in this channel. "
+            "Check the event ID before publishing a correction.".format(
+                event_id[:12]
+            )
+        )
+
+
 def publish(
     config: Dict[str, Any],
     phase: str,
@@ -1419,7 +1453,7 @@ def publish(
 ) -> Dict[str, Any]:
     agent = agent_name(config)
     validate_update_id(update_id)
-    validate_content(content)
+    validate_content(content, profile="buzz-start" if phase == "start" else "buzz")
     if reply_to is not None:
         validate_root_event(reply_to)
     if supersedes is not None:
@@ -1458,6 +1492,8 @@ def publish(
             ensure_thread_open(config, channel_id, reply_to)
         if phase == "start" and validated_ref is not None and not force:
             ensure_ref_free(config, channel_id, validated_ref)
+        if supersedes is not None and check_thread:
+            ensure_event_exists(config, channel_id, supersedes)
 
         lease_until = (
             int(time.time()) + lease_seconds if lease_seconds is not None else None
@@ -1982,6 +2018,22 @@ def command_lifecycle(arguments: argparse.Namespace) -> int:
         lease_seconds=lease_seconds,
         ref=getattr(arguments, "ref", None),
         force=getattr(arguments, "force", False),
+    )
+    print(json.dumps(payload))
+    return 0
+
+
+def command_done(arguments: argparse.Namespace) -> int:
+    """Publish a single closed top-level result without a prior start."""
+    config = load_config()
+    payload = publish(
+        config,
+        "result",
+        arguments.update_id,
+        arguments.content,
+        None,
+        arguments.repo_id,
+        dedup_phase="done",
     )
     print(json.dumps(payload))
     return 0
@@ -2785,7 +2837,11 @@ def command_routine(arguments: argparse.Namespace) -> int:
     repo, channel = resolve_project(config, arguments.repo_id)
     agent = agent_name(config)
     ident = "routine-" + arguments.day + "-" + hashlib.sha256(channel.encode()).hexdigest()[:12]
-    folder = state_root() / "routines"
+    folder = (
+        Path(OWNER["BUZZ_COMMS_OWNER_LOCKS"]).parent / "routines"
+        if OWNER is not None
+        else state_root() / "routines"
+    )
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / (repo + "-" + channel + "-" + agent + "-" + arguments.day + ".json")
     mutex = path.with_suffix(".lock")
@@ -2956,6 +3012,15 @@ def build_parser() -> argparse.ArgumentParser:
                 "(notifies every member at high priority)",
             )
         lifecycle.set_defaults(handler=command_lifecycle, phase=phase)
+
+    done = sub.add_parser(
+        "done",
+        help="Publish a single closed top-level result without a prior start",
+    )
+    done.add_argument("update_id")
+    done.add_argument("content")
+    done.add_argument("repo_id", nargs="?", default=None)
+    done.set_defaults(handler=command_done)
 
     attach = sub.add_parser(
         "attach", help="Publish files as one top-level project-channel post"
