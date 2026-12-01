@@ -11,7 +11,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 // Open the compact panel any time with `/buzz-ui` or `/buzz-comms:buzz-ui`.
 // Every hook fails open so the UI never blocks work or tool calls.
 
-export const PLUGIN_VERSION = '0.38.0'
+export const PLUGIN_VERSION = '0.38.1'
 export const PANE_ID = 'buzz-comms-status'
 
 const DEFAULT_HELPER = '.config/buzz-agent/bin/project-buzz'
@@ -302,13 +302,37 @@ function nowHHMM(): string {
   return `${hh}:${mm}`
 }
 
-async function resolveHelper($: EngineInterface, options: PluginOptions): Promise<string> {
-  const configured = typeof options.helper === 'string' ? options.helper.trim() : ''
-  const home = (await $.env.get('HOME')) ?? ''
+export interface HelperHost {
+  readonly isWindows: boolean
+  readonly home: string
+}
+
+export function helperPath(host: HelperHost, configured: string): string {
   if (configured) {
-    return configured.startsWith('~/') ? `${home}/${configured.slice(2)}` : configured
+    return configured.startsWith('~/') ? `${host.home}/${configured.slice(2)}` : configured
   }
-  return home ? `${home}/${DEFAULT_HELPER}` : DEFAULT_HELPER
+  return host.home ? `${host.home}/${DEFAULT_HELPER}` : DEFAULT_HELPER
+}
+
+// `$.process.run` starts argv without a shell, and Windows executes neither a
+// shebang nor an extensionless file, so the helper runs through `python` there.
+export function helperArgv(host: HelperHost, path: string, command: string): string[] {
+  return host.isWindows ? ['python', path, command] : [path, command]
+}
+
+// The helper installs under Python's `Path.home()`, which is USERPROFILE on
+// Windows (HOME is usually unset there) and HOME everywhere else.
+async function readHost($: EngineInterface): Promise<HelperHost> {
+  let isWindows = false
+  try {
+    isWindows = (await $.session.info()).platform === 'windows'
+  } catch {
+    // Unknown platform: keep the POSIX call.
+  }
+  const home = isWindows
+    ? (await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) || ''
+    : (await $.env.get('HOME')) ?? ''
+  return { isWindows, home }
 }
 
 function syncUi($: EngineInterface): void {
@@ -319,14 +343,18 @@ function syncUi($: EngineInterface): void {
 async function refresh($: EngineInterface, options: PluginOptions): Promise<void> {
   if (reading) return
   reading = true
-  const path = await resolveHelper($, options)
-  state = { ...state, helperPath: path, refreshing: true }
-  syncUi($)
-
   try {
+    const host = await readHost($)
+    const configured = typeof options.helper === 'string' ? options.helper.trim() : ''
+    const path = helperPath(host, configured)
+    state = { ...state, helperPath: path, refreshing: true }
+    syncUi($)
+
     let doctor: DoctorSnapshot
     try {
-      const docRun = await $.process.run([path, 'doctor'], { timeoutMs: READ_TIMEOUT_MS })
+      const docRun = await $.process.run(helperArgv(host, path, 'doctor'), {
+        timeoutMs: READ_TIMEOUT_MS,
+      })
       doctor = parseDoctorOutput(docRun.exitCode, docRun.stdout, docRun.stderr)
     } catch {
       doctor = {
@@ -341,7 +369,9 @@ async function refresh($: EngineInterface, options: PluginOptions): Promise<void
 
     let channel: OpenSnapshot
     try {
-      const openRun = await $.process.run([path, 'open'], { timeoutMs: READ_TIMEOUT_MS })
+      const openRun = await $.process.run(helperArgv(host, path, 'open'), {
+        timeoutMs: READ_TIMEOUT_MS,
+      })
       channel = parseOpenOutput(openRun.exitCode, openRun.stdout, openRun.stderr)
     } catch {
       channel = {

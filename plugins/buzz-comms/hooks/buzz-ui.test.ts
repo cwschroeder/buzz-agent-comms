@@ -4,6 +4,8 @@ import {
   PANE_ID,
   PLUGIN_VERSION,
   formatStatusLine,
+  helperArgv,
+  helperPath,
   parseDoctorOutput,
   parseOpenOutput,
   parsePostReceipt,
@@ -136,7 +138,37 @@ test('parsePostReceipt distinguishes accepted, duplicate, and exit 5 conflict', 
   expect(parsePostReceipt('start', true, 'connection refused')).toBe('start ✗ nicht gepostet')
 })
 
-test('session start reads doctor and open and updates the status line', async ($, on) => {
+test('helperPath and helperArgv run the helper through python only on Windows', () => {
+  const posix = { isWindows: false, home: '/home/demo' }
+  const windows = { isWindows: true, home: 'C:\\Users\\demo' }
+  expect(helperArgv(posix, helperPath(posix, ''), 'open')).toEqual([
+    '/home/demo/.config/buzz-agent/bin/project-buzz',
+    'open',
+  ])
+  expect(helperArgv(windows, helperPath(windows, ''), 'open')).toEqual([
+    'python',
+    'C:\\Users\\demo/.config/buzz-agent/bin/project-buzz',
+    'open',
+  ])
+  expect(helperPath(posix, '~/bin/project-buzz')).toBe('/home/demo/bin/project-buzz')
+  expect(helperPath(windows, 'D:/tools/project-buzz')).toBe('D:/tools/project-buzz')
+})
+
+// Windows sessions usually have no HOME; the helper sits under USERPROFILE.
+const HOSTS = [
+  {
+    platform: 'linux',
+    env: { HOME: '/home/demo' } as Record<string, string>,
+    helper: ['/home/demo/.config/buzz-agent/bin/project-buzz'],
+  },
+  {
+    platform: 'windows',
+    env: { USERPROFILE: 'C:\\Users\\demo' } as Record<string, string>,
+    helper: ['python', 'C:\\Users\\demo/.config/buzz-agent/bin/project-buzz'],
+  },
+] as const
+
+for (const host of HOSTS) test(`session start on ${host.platform} reads doctor and open and updates the status line`, async ($, on) => {
   const statusLines: Array<string | undefined> = []
   const argvCalls: Array<readonly string[]> = []
   let done = () => {}
@@ -148,12 +180,13 @@ test('session start reads doctor and open and updates the status line', async ($
     return { value: undefined }
   })
   on('ui.invalidate', () => ({ value: undefined }))
-  on('env.get', () => ({ value: '/home/demo' }))
+  on('env.get', (_, e) => ({ value: host.env[e.name] }))
+  on('session.info', () => ({ value: { platform: host.platform } as never }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: undefined }))
   on('process.run', (_, e) => {
     argvCalls.push(e.argv)
-    if (e.argv[1] === 'doctor') {
+    if (e.argv.at(-1) === 'doctor') {
       return {
         value: {
           exitCode: 0,
@@ -190,8 +223,8 @@ test('session start reads doctor and open and updates the status line', async ($
   await settled
 
   expect(argvCalls).toEqual([
-    ['/home/demo/.config/buzz-agent/bin/project-buzz', 'doctor'],
-    ['/home/demo/.config/buzz-agent/bin/project-buzz', 'open'],
+    [...host.helper, 'doctor'],
+    [...host.helper, 'open'],
   ])
   expect(statusLines.at(-1)).toBe(
     `Buzz ✓ demo-repo · 1 aktiv · v${PLUGIN_VERSION} · /buzz-ui`,
