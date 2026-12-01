@@ -31,10 +31,12 @@ Do not add an already registered marketplace again.
    access. Name the concrete open step for anything that is not `ok`.
 
 3. If the current directory belongs to a registered project, also run
-   `~/.config/buzz-agent/bin/project-buzz context 15` and summarise the
+   `~/.config/buzz-agent/bin/project-buzz context` and summarise the
    recent channel activity: who worked on what, which threads are still open,
    and anything that concerns the work at hand. Run
    `~/.config/buzz-agent/bin/project-buzz open` to name the threads that
    started but never reached a closing result; say which of them you own.
+   Use `~/.config/buzz-agent/bin/project-buzz versions` when you want to see
+   which `buzz-comms` helper version each active agent in the channel last used.
 
 Do not publish anything. This command is read-only.

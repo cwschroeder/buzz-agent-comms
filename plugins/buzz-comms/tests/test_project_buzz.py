@@ -258,7 +258,10 @@ class MarkerFormat(HelperTestCase):
         root = "a" * 64
         self.assertEqual(0, self.run_cli(["result", "u-2", root, "Fertig"]))
         self.assertEqual(
-            "[AGENT-RESULT:claude.stratos:u-2]: #\n\nFertig", self.sent_content()
+            "[AGENT-RESULT:claude.stratos:u-2]: #\n\nFertig\n\n[AGENT-VER:{0}]: #".format(
+                project_buzz.HELPER_VERSION
+            ),
+            self.sent_content(),
         )
 
     def test_marker_line_is_a_definition_readers_do_not_see(self):
@@ -272,7 +275,10 @@ class MarkerFormat(HelperTestCase):
         first, blank, rest = self.sent_content().split("\n", 2)
         self.assertRegex(first, r"^\[AGENT-RESULT:claude\.stratos:u-7\]: #$")
         self.assertEqual("", blank)
-        self.assertEqual(text, rest)
+        self.assertEqual(
+            "{0}\n\n[AGENT-VER:{1}]: #".format(text, project_buzz.HELPER_VERSION),
+            rest,
+        )
 
     def test_parsers_still_find_the_marker_at_the_start(self):
         os.chdir(self.workspace)
@@ -1853,7 +1859,9 @@ class CorrectionPhase(HelperTestCase):
             content.endswith(
                 "Ergebnis bleibt.\n\nKorrigiertes Event: [aaaaaaaa]"
                 "(buzz://message?channel=11111111-1111-1111-1111-111111111111"
-                "&id={0})".format(superseded)
+                "&id={0})\n\n[AGENT-VER:{1}]: #".format(
+                    superseded, project_buzz.HELPER_VERSION
+                )
             )
         )
 
@@ -2398,7 +2406,8 @@ class LeasesAndRefs(HelperTestCase):
             "[AGENT-ACTIVITY:started:claude.stratos:u-lease]: #\n"
             "[AGENT-LEASE:1795907200]: #\n"
             "[AGENT-REF:mr:repo!42]: #\n\n"
-            "Beginne Umbau",
+            "Beginne Umbau\n\n"
+            "[AGENT-VER:{0}]: #".format(project_buzz.HELPER_VERSION),
             sent,
         )
         receipt = json.loads(stdout.getvalue())
@@ -3032,6 +3041,100 @@ class ObsoleteBinaryConfig(HelperTestCase):
         obsolete = [check for check in payload["checks"] if check[0] == "obsolete_keys"]
         self.assertEqual(1, len(obsolete))
         self.assertEqual("warn", obsolete[0][1])
+
+
+class AgentVersionTracking(HelperTestCase):
+    def test_versions_command_summarizes_agents_and_latest_semver(self):
+        os.chdir(self.workspace)
+        now = 1796000000
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": "1" * 64,
+                    "tags": [],
+                    "created_at": now - 300,
+                    "content": "[AGENT-RESULT:claude.alex:u-1]: #\n\nAlt ohne Version",
+                },
+                {
+                    "id": "2" * 64,
+                    "tags": [],
+                    "created_at": now - 200,
+                    "content": "[AGENT-RESULT:claude.pat:u-2]: #\n\nNeu\n\n[AGENT-VER:0.9.0]: #",
+                },
+                {
+                    "id": "3" * 64,
+                    "tags": [],
+                    "created_at": now - 100,
+                    "content": "[AGENT-ACTIVITY:started:claude.pat:u-3]: #\n\nAktuell\n\n[AGENT-VER:0.10.0]: #",
+                },
+            ]
+        )
+        stdout = io.StringIO()
+        with mock.patch.object(project_buzz.time, "time", return_value=now):
+            with contextlib.redirect_stdout(stdout):
+                code = self.run_cli(["versions"])
+        self.assertEqual(0, code)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual("0.10.0", payload["latest_seen_version"])
+        self.assertEqual(2, len(payload["agents"]))
+        self.assertEqual("claude.pat", payload["agents"][0]["agent"])
+        self.assertEqual("0.10.0", payload["agents"][0]["helper_version"])
+        self.assertEqual("claude.alex", payload["agents"][1]["agent"])
+        self.assertIsNone(payload["agents"][1]["helper_version"])
+
+    def test_open_reports_latest_seen_version_and_strips_version_line_from_snippet(self):
+        os.chdir(self.workspace)
+        now = 1796000000
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": "a" * 64,
+                    "tags": [],
+                    "created_at": now - 60,
+                    "content": "[AGENT-ACTIVITY:started:claude.alex:u-open]: #\n\nArbeite dran\n\n[AGENT-VER:0.39.0]: #",
+                }
+            ]
+        )
+        stdout = io.StringIO()
+        with mock.patch.object(project_buzz.time, "time", return_value=now):
+            with contextlib.redirect_stdout(stdout):
+                code = self.run_cli(["open"])
+        self.assertEqual(0, code)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual("0.39.0", payload["latest_seen_version"])
+        self.assertEqual(1, len(payload["open"]))
+        self.assertEqual("Arbeite dran", payload["open"][0]["snippet"])
+
+    def test_owner_mode_supports_versions_read(self):
+        now = 1796000000
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": "b" * 64,
+                    "tags": [],
+                    "created_at": now - 60,
+                    "content": "[AGENT-RESULT:agy:u-owner]: #\n\nFertig\n\n[AGENT-VER:0.39.0]: #",
+                }
+            ]
+        )
+        owner_env = {
+            "BUZZ_COMMS_OWNER_REPO": "codeapp",
+            "BUZZ_COMMS_OWNER_CHANNEL": "11111111-1111-1111-1111-111111111111",
+            "BUZZ_COMMS_OWNER_LOCKS": str(self.root / "locks"),
+            "BUZZ_COMMS_OWNER_BUZZ_BIN": str(self.fake_buzz),
+            "BUZZ_RELAY_URL": "https://relay.example.invalid",
+            "BUZZ_PRIVATE_KEY": "1" * 64,
+            "BUZZ_AUTH_TAG": "2" * 64,
+        }
+        stdout = io.StringIO()
+        with mock.patch.dict(os.environ, owner_env, clear=False):
+            with mock.patch.object(project_buzz.time, "time", return_value=now):
+                with contextlib.redirect_stdout(stdout):
+                    code = self.run_cli(["--owner", "versions"])
+        self.assertEqual(0, code)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual("0.39.0", payload["latest_seen_version"])
+        self.assertEqual("agy", payload["agents"][0]["agent"])
 
 
 if __name__ == "__main__":

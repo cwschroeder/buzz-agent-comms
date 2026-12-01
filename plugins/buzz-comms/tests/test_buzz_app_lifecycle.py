@@ -108,6 +108,7 @@ class BuzzAppLifecyclePlugin(HelperTestCase):
                 "**Mit Metadaten**\n\nText.",
                 lease_until=1795910000,
                 ref="mr:repo!42",
+                version=project_buzz.HELPER_VERSION,
             )
         )
         # Posts from before helper 0.28 carry the marker as plain text.
@@ -116,7 +117,9 @@ class BuzzAppLifecyclePlugin(HelperTestCase):
         for content, plugin in zip(contents, parsed):
             match = project_buzz.parse_marker(content)
             self.assertIsNotNone(match, content)
-            lease_until, ref, text = project_buzz.parse_metadata(content, match)
+            lease_until, ref, helper_version, text = (
+                project_buzz.parse_metadata_with_version(content, match)
+            )
             self.assertEqual(
                 plugin,
                 {
@@ -125,6 +128,7 @@ class BuzzAppLifecyclePlugin(HelperTestCase):
                     "updateId": match.group(3),
                     "leaseUntil": lease_until,
                     "ref": ref,
+                    "helperVersion": helper_version,
                     "text": text,
                 },
             )

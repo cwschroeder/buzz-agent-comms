@@ -10,6 +10,7 @@ const MARKER_RE =
   /^\s*\[AGENT-(?:ACTIVITY:(started|progress|blocked|correction)|RESULT):([a-z0-9][a-z0-9._-]{0,31}):([A-Za-z0-9][A-Za-z0-9._-]{0,63})\]/;
 const LEASE_LINE_RE = /^\[AGENT-LEASE:([1-9][0-9]{0,12})\]:[ \t]*#$/;
 const REF_LINE_RE = /^\[AGENT-REF:([A-Za-z0-9][A-Za-z0-9._:/!-]{0,127})\]:[ \t]*#$/;
+const VER_LINE_RE = /^\[AGENT-VER:([0-9]+(?:\.[0-9]+)*)\]:[ \t]*#$/;
 const CLOSING_PHASES = ["result", "correction"];
 const DEFAULT_LEASE_SECONDS = 4 * 3600;
 const LABELS = {
@@ -39,6 +40,7 @@ export function parseLifecycle(content) {
   let rest = text.slice(match[0].length).replace(/^:[ \t]*#/, "");
   let leaseUntil = null;
   let ref = null;
+  let helperVersion = null;
   if (rest.startsWith("\n")) {
     const lines = rest.slice(1).split("\n");
     let index = 0;
@@ -56,9 +58,25 @@ export function parseLifecycle(content) {
         index += 1;
         continue;
       }
+      const verMatch = VER_LINE_RE.exec(line);
+      if (verMatch) {
+        helperVersion = verMatch[1];
+        index += 1;
+        continue;
+      }
       break;
     }
     rest = lines.slice(index).join("\n");
+  }
+  const bodyLines = rest.trimEnd().split("\n");
+  while (bodyLines.length > 0) {
+    const verMatch = VER_LINE_RE.exec(bodyLines[bodyLines.length - 1].trim());
+    if (!verMatch) break;
+    if (helperVersion === null) helperVersion = verMatch[1];
+    bodyLines.pop();
+    while (bodyLines.length > 0 && !bodyLines[bodyLines.length - 1].trim()) {
+      bodyLines.pop();
+    }
   }
   return {
     phase: match[1] ?? "result",
@@ -66,7 +84,8 @@ export function parseLifecycle(content) {
     updateId: match[3],
     leaseUntil,
     ref,
-    text: rest.trim(),
+    helperVersion,
+    text: bodyLines.join("\n").trim(),
   };
 }
 

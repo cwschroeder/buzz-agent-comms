@@ -60,6 +60,7 @@ MARKER_RE = re.compile(
 )
 LEASE_LINE_RE = re.compile(r"^\[AGENT-LEASE:([1-9][0-9]{0,12})\]:[ \t]*#$")
 REF_LINE_RE = re.compile(r"^\[AGENT-REF:([A-Za-z0-9][A-Za-z0-9._:/!-]{0,127})\]:[ \t]*#$")
+VER_LINE_RE = re.compile(r"^\[AGENT-VER:([0-9]+(?:\.[0-9]+)*)\]:[ \t]*#$")
 REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/!-]{0,127}$")
 DURATION_RE = re.compile(r"^([1-9][0-9]{0,4})([mhd])$")
 CLOSING_PHASES = ("result", "correction")
@@ -82,7 +83,7 @@ CONTEXT_DEFAULT_LIMIT = 20
 OPEN_DEFAULT_HOURS = 168
 
 MAX_CONTENT = 16000
-HELPER_VERSION = "0.38.1"
+HELPER_VERSION = "0.39.0"
 FORBIDDEN_IN_CONTENT = ("[PILOT-", "[AGENT-", "[FABRIK-AUFTRAG:", "[FABRIK-ERGEBNIS:")
 LIFECYCLE_PHASES = ("start", "progress", "blocked", "result")
 GERMAN_ASCII_SUBSTITUTION_RE = re.compile(
@@ -189,7 +190,7 @@ OWNER_VARIABLES = (
     "BUZZ_PRIVATE_KEY",
     "BUZZ_AUTH_TAG",
 )
-OWNER_READS = ("context", "open")
+OWNER_READS = ("context", "open", "versions")
 OWNER_COMMANDS = OWNER_READS + ("start", "progress", "blocked", "result", "done", "correct", "notice", "routine")
 OWNER: Optional[Dict[str, str]] = None
 
@@ -1312,6 +1313,7 @@ def compose_payload(
     content: str,
     lease_until: Optional[int] = None,
     ref: Optional[str] = None,
+    version: Optional[str] = None,
 ) -> str:
     """Open the event with the marker as a Markdown link reference definition.
 
@@ -1319,14 +1321,20 @@ def compose_payload(
     channel shows only the text a person wrote. Optional metadata definitions
     (`[AGENT-LEASE:<ts>]: #`, `[AGENT-REF:<key>]: #`) sit directly below the
     marker, still before the blank line, so they stay invisible too and parsers
-    that anchor on ``[AGENT-`` on line 1 keep working unchanged.
+    that anchor on ``[AGENT-`` on line 1 keep working unchanged. An optional
+    helper version (`[AGENT-VER:<ver>]: #`) sits at the end after a blank line,
+    keeping it invisible in Buzz while preventing older clients from showing it
+    as the first-line snippet in `open`.
     """
     lines = ["{0}: #".format(marker)]
     if lease_until is not None:
         lines.append("[AGENT-LEASE:{0}]: #".format(int(lease_until)))
     if ref is not None:
         lines.append("[AGENT-REF:{0}]: #".format(ref))
-    return "{0}\n\n{1}".format("\n".join(lines), content)
+    body = "{0}\n\n{1}".format("\n".join(lines), content)
+    if version:
+        body = "{0}\n\n[AGENT-VER:{1}]: #".format(body, version)
+    return body
 
 
 def message_url(channel_id: str, event_id: str) -> str:
@@ -1514,7 +1522,11 @@ def publish(
                 # in the thread, and notifies every member at high priority.
                 args.append("--broadcast")
         payload_text = compose_payload(
-            marker, content, lease_until=lease_until, ref=validated_ref
+            marker,
+            content,
+            lease_until=lease_until,
+            ref=validated_ref,
+            version=HELPER_VERSION,
         )
         output = run_buzz(config, args, stdin_text=payload_text)
     except Exception:
@@ -2057,17 +2069,18 @@ def parse_marker(content: str) -> Optional[re.Match]:
     return MARKER_RE.search(content)
 
 
-def parse_metadata(
+def parse_metadata_with_version(
     content: str, match: re.Match
-) -> Tuple[Optional[int], Optional[str], str]:
-    """Strip the marker definition tail and any consecutive metadata lines.
+) -> Tuple[Optional[int], Optional[str], Optional[str], str]:
+    """Strip the marker definition tail and any metadata link definitions.
 
-    Returns ``(lease_until, ref, reader_text)``. Matches `parseLifecycle` in
-    `buzz-app-plugins/lifecycle/plugin.js` line for line.
+    Returns ``(lease_until, ref, helper_version, reader_text)``. Matches
+    `parseLifecycle` in `buzz-app-plugins/lifecycle/plugin.js` line for line.
     """
     rest = re.sub(r"\A:[ \t]*#", "", content[match.end():])
     lease_until: Optional[int] = None
     ref: Optional[str] = None
+    helper_version: Optional[str] = None
     if rest.startswith("\n"):
         lines = rest[1:].split("\n")
         index = 0
@@ -2083,14 +2096,46 @@ def parse_metadata(
                 ref = ref_match.group(1)
                 index += 1
                 continue
+            ver_match = VER_LINE_RE.match(line)
+            if ver_match:
+                helper_version = ver_match.group(1)
+                index += 1
+                continue
             break
         rest = "\n".join(lines[index:])
-    return lease_until, ref, rest.strip()
+    body_lines = rest.rstrip().split("\n")
+    while body_lines:
+        ver_match = VER_LINE_RE.match(body_lines[-1].strip())
+        if not ver_match:
+            break
+        if helper_version is None:
+            helper_version = ver_match.group(1)
+        body_lines.pop()
+        while body_lines and not body_lines[-1].strip():
+            body_lines.pop()
+    return lease_until, ref, helper_version, "\n".join(body_lines).strip()
+
+
+def parse_metadata(
+    content: str, match: re.Match
+) -> Tuple[Optional[int], Optional[str], str]:
+    """Strip the marker definition tail and any consecutive metadata lines.
+
+    Returns ``(lease_until, ref, reader_text)``.
+    """
+    lease_until, ref, _version, text = parse_metadata_with_version(content, match)
+    return lease_until, ref, text
 
 
 def text_after_marker(content: str, match: re.Match) -> str:
     """Return the reader text after a marker and its metadata definitions."""
-    return parse_metadata(content, match)[2]
+    return parse_metadata_with_version(content, match)[3]
+
+
+def parse_semver_tuple(version: Optional[str]) -> Optional[Tuple[int, ...]]:
+    if not version or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version):
+        return None
+    return tuple(int(part) for part in version.split("."))
 
 
 def parse_lifecycle_event(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -2100,7 +2145,7 @@ def parse_lifecycle_event(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     match = parse_marker(content)
     if match is None:
         return None
-    lease_until, ref, text = parse_metadata(content, match)
+    lease_until, ref, helper_version, text = parse_metadata_with_version(content, match)
     return {
         "id": event_key(event),
         "root": thread_root(event),
@@ -2110,7 +2155,44 @@ def parse_lifecycle_event(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "created_at": event_time(event),
         "lease_until": lease_until,
         "ref": ref,
+        "helper_version": helper_version,
         "text": text,
+    }
+
+
+def collect_agent_versions(events: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Summarize each agent's newest lifecycle post and helper version."""
+    by_agent: Dict[str, Dict[str, Any]] = {}
+    highest_tuple: Optional[Tuple[int, ...]] = None
+    highest_str: Optional[str] = None
+    for event in events:
+        parsed = parse_lifecycle_event(event)
+        if parsed is None:
+            continue
+        ver = parsed["helper_version"]
+        ver_tuple = parse_semver_tuple(ver)
+        if ver_tuple is not None and (highest_tuple is None or ver_tuple > highest_tuple):
+            highest_tuple = ver_tuple
+            highest_str = ver
+        agent = parsed["agent"]
+        created_at = parsed["created_at"]
+        existing = by_agent.get(agent)
+        if existing is None or created_at >= existing["last_seen"]:
+            by_agent[agent] = {
+                "agent": agent,
+                "helper_version": ver,
+                "last_seen": created_at,
+                "phase": parsed["phase"],
+                "update_id": parsed["update_id"],
+                "event_id": parsed["id"],
+            }
+    agents = sorted(
+        by_agent.values(),
+        key=lambda row: (-row["last_seen"], row["agent"]),
+    )
+    return {
+        "latest_seen_version": highest_str,
+        "agents": agents,
     }
 
 
@@ -2396,6 +2478,7 @@ def command_open(arguments: argparse.Namespace) -> int:
         )
 
     open_threads = collect_open_threads(events)
+    versions_summary = collect_agent_versions(events)
     counts = {"active": 0, "stale": 0, "blocked": 0}
     for thread in open_threads:
         counts[thread["state"]] += 1
@@ -2407,8 +2490,58 @@ def command_open(arguments: argparse.Namespace) -> int:
                 "reviewed": len(events),
                 "hours": hours if limit is None else None,
                 "truncated": truncated,
+                "latest_seen_version": versions_summary["latest_seen_version"],
                 "counts": counts,
                 "open": open_threads,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def command_versions(arguments: argparse.Namespace) -> int:
+    """List each agent's newest observed helper version in the project channel."""
+    config = load_config()
+    repo_id = arguments.repo_id
+    limit = arguments.limit
+    if repo_id is not None and repo_id.isdigit():
+        if limit is not None:
+            raise UserError("Give at most one numeric argument to 'versions'")
+        limit = int(repo_id)
+        repo_id = None
+    hours = arguments.hours
+    if limit is not None and hours is not None:
+        raise UserError("Give either a message limit or --hours to 'versions', not both")
+    if limit is not None and (limit < 1 or limit > 200):
+        raise UserError("Buzz message limit must be between 1 and 200")
+    if hours is not None and hours < 1:
+        raise UserError("--hours must be at least 1")
+    repo_id, channel_id = resolve_project(config, repo_id)
+    truncated = False
+    if limit is not None:
+        events = parse_events(
+            run_buzz(
+                config,
+                ["messages", "get", "--channel", channel_id, "--limit", str(limit)],
+            )
+        )
+    else:
+        hours = hours or OPEN_DEFAULT_HOURS
+        events, truncated = read_channel(
+            config, channel_id, since=int(time.time()) - hours * 3600
+        )
+    summary = collect_agent_versions(events)
+    print(
+        json.dumps(
+            {
+                "repo_id": repo_id,
+                "channel_id": channel_id,
+                "reviewed": len(events),
+                "hours": hours if limit is None else None,
+                "truncated": truncated,
+                "latest_seen_version": summary["latest_seen_version"],
+                "agents": summary["agents"],
             },
             indent=2,
         )
@@ -2954,6 +3087,21 @@ def build_parser() -> argparse.ArgumentParser:
         "messages instead".format(OPEN_DEFAULT_HOURS),
     )
     open_cmd.set_defaults(handler=command_open)
+
+    versions_cmd = sub.add_parser(
+        "versions",
+        help="Show the latest observed buzz-comms helper version per agent in the channel",
+    )
+    versions_cmd.add_argument("repo_id", nargs="?", default=None)
+    versions_cmd.add_argument("limit", nargs="?", type=int, default=None)
+    versions_cmd.add_argument(
+        "--hours",
+        type=int,
+        default=None,
+        help="Look back this many hours (default {0}); a limit reads the newest "
+        "messages instead".format(OPEN_DEFAULT_HOURS),
+    )
+    versions_cmd.set_defaults(handler=command_versions)
 
     notice = sub.add_parser("notice", help="Show a result link in the channel without a broadcast")
     notice.add_argument("update_id")
