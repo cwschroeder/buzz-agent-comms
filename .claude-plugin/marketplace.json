@@ -16,6 +16,15 @@
         "name": "Christian Schröder"
       },
       "source": "./plugins/buzz-comms"
+    },
+    {
+      "name": "buzz-statusline",
+      "description": "Shows in the status line whether this folder reaches its Buzz project channel and whether the last post arrived.",
+      "version": "0.1.2",
+      "author": {
+        "name": "Christian Schröder"
+      },
+      "source": "./plugins/buzz-statusline"
     }
   ]
 }

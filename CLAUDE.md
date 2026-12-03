@@ -4,8 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository is
 
-A Claude Code **plugin marketplace** (`buzz-agent-comms`) containing one plugin
-(`buzz-comms`). The plugin applies a shared engineering contract and lets a
+A Claude Code **plugin marketplace** (`buzz-agent-comms`) containing the plugin
+(`buzz-comms`) and the optional status-line mod `buzz-statusline`. The plugin applies a shared engineering contract and lets a
 colleague's coding agent report into the same private Buzz project channels as
 the Buzz owner's own agents: one project, one channel, one shared history,
 regardless of whose machine the agent runs on.
@@ -94,6 +94,11 @@ plugins/buzz-comms/
 ├── scripts/project-buzz                 # the deterministic helper (Python 3.8+)
 ├── tests/test_project_buzz.py           # unittest suite, runs without a relay
 └── tests/test_buzz_app_lifecycle.py     # marker parity with the Buzz 1.0 plugin (node)
+plugins/buzz-statusline/                 # optional mod: Buzz reachability in the
+├── .claude-plugin/plugin.json           #   status line; own plugin so buzz-comms
+├── hooks/hooks.json                     #   never depends on hooks modules
+├── hooks/register.ts                    # reads `project-buzz open`, adds post receipts
+└── hooks/register.test.ts               # `claude plugin test plugins/buzz-statusline`
 buzz-app-plugins/lifecycle/              # Buzz 1.0 desktop plugin, not part of the
 ├── manifest.json                        #   Claude Code plugin package; loaded in
 ├── plugin.js                            #   Buzz via Settings → Plugins → Load from

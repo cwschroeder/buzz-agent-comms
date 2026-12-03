@@ -1,0 +1,14 @@
+{
+  "name": "buzz-statusline",
+  "version": "0.1.2",
+  "description": "Shows in the status line whether this folder reaches its Buzz project channel and whether the last post arrived.",
+  "author": { "name": "Christian Schröder" },
+  "userConfig": {
+    "helper": {
+      "type": "string",
+      "title": "project-buzz helper",
+      "description": "Path to the project-buzz helper. Empty uses ~/.config/buzz-agent/bin/project-buzz, the one /buzz-comms:buzz-setup installs.",
+      "default": ""
+    }
+  }
+}

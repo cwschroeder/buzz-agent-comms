@@ -116,6 +116,7 @@ lokalen Helper für signierte, deduplizierte Buzz-Nachrichten.
 | `/buzz-comms:buzz-ui` | Kleine Claude-Code-UI (Band über dem Prompt + aufklappbares Panel) für Buzz-Kanalstand, offene Threads, Plugin-/Helper-Version, Upstream-Versionscheck und Ein-Klick-Update. Das Band färbt jeden Teil nach Zustand: grün ok, gelb Warnung (blockierte oder verwaiste Threads, Update, Helper-Drift), rot Fehler (Kanal nicht lesbar, Post gescheitert) |
 | `/buzz-comms:reflect` | Erkenntnisse der Sitzung nach Bestätigung in `docs/LEARNINGS.md` anhängen |
 | `/buzz-comms:handoff` | Übergabenotiz für die nächste Sitzung schreiben |
+| `buzz-statusline` (eigenes Plugin, optional) | Zeigt in der Statuszeile, ob der Ordner seinen Projektkanal erreicht, wie viele Threads offen sind und ob der letzte Post angekommen ist |
 
 Der Helper benötigt nur Python 3.8 oder neuer und die Python-Standardbibliothek.
 
@@ -195,6 +196,35 @@ Plugin-Cache ab. Anschließend prüft dieser Befehl die Installation:
 ```bash
 ~/.config/buzz-agent/bin/project-buzz doctor
 ```
+
+### Statuszeile (optional)
+
+`buzz-statusline` ist ein eigenes Plugin im selben Marketplace. Es zeigt in der
+Statuszeile von Claude Code im Terminal, ob Buzz aus dem aktuellen Ordner
+erreichbar ist. Die Zeile steht unter der eigenen `statusLine`, falls eine
+eingerichtet ist, und ist grün, wenn es klappt, rot bei Fehlern, gelb bei einem
+Post ohne Bestätigung und grau, solange sie liest oder der Ordner keinen Kanal
+hat:
+
+| Anzeige | Bedeutung |
+|---|---|
+| `Buzz ✓ <repo> · 2 Threads offen` | Kanal gelesen, zwei Threads ohne abschließendes Ergebnis |
+| `Buzz: kein Projektkanal für diesen Ordner` | Ordner ist nicht registriert, `project-buzz register` |
+| `Buzz ✗ nicht eingerichtet, /buzz-comms:buzz-setup` | Helper ohne Konfiguration |
+| `Buzz ✗ Relay: keine Mitgliedschaft` | Relay lehnt den Schlüssel ab, siehe Runbook |
+| `… · result ✓ gepostet` | der letzte Post dieser Sitzung wurde angenommen |
+
+Die Anzeige liest den Kanal beim Start, nach einem Ordnerwechsel und alle 15
+Minuten mit `project-buzz open`. Sie blockiert nichts. Das Plugin ist ein
+Hooks-Modul (Mod) und braucht eine Claude-Code-Version, die Mods lädt.
+`buzz-comms` hängt nicht davon ab.
+
+```text
+/plugin install buzz-statusline@buzz-agent-comms
+```
+
+Liegt der Helper nicht unter `~/.config/buzz-agent/bin/project-buzz`, trägt
+`/config` unter `buzz-statusline` den Pfad ein.
 
 ### Bestehende Installation aktualisieren
 
@@ -680,7 +710,12 @@ Sicherheitsprobleme gehören in den privaten Entwicklungsweg, siehe
 ```bash
 python -m py_compile plugins/buzz-comms/scripts/project-buzz
 python -m unittest discover -s plugins/buzz-comms/tests
-claude plugin test plugins/buzz-comms
+```
+
+Die Statuszeile hat eigene Tests:
+
+```bash
+claude plugin test plugins/buzz-statusline
 ```
 
 Die Tests benötigen keinen Relay und verwenden einen lokalen Fake-CLI. Sie
