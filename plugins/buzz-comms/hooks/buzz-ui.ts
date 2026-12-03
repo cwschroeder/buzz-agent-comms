@@ -1,4 +1,4 @@
-import type { EngineInterface, PluginOptions, Register } from 'claude-code'
+import type { EngineInterface, PluginOptions, Register, RenderElement } from 'claude-code'
 
 // Interactive Buzz status and plugin-health UI for buzz-comms (Claude Code Mods).
 //
@@ -12,11 +12,11 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 //    project channel when upstream GitHub is unreachable.
 //
 // Open the compact panel any time with `/buzz-ui` or `/buzz-comms:buzz-ui`.
-// Never auto-opens the pane; surfaces updates via status line, one-time toast,
-// and an explicit button inside `/buzz-ui`. Every hook fails open so the UI
-// never blocks work or tool calls.
+// Never auto-opens the pane; surfaces updates via a colored band above the
+// prompt, one-time toast, and an explicit button inside `/buzz-ui`. Every hook
+// fails open so the UI never blocks work or tool calls.
 
-export const PLUGIN_VERSION = '0.39.0'
+export const PLUGIN_VERSION = '0.39.1'
 export const PANE_ID = 'buzz-comms-status'
 
 const DEFAULT_HELPER = '.config/buzz-agent/bin/project-buzz'
@@ -465,46 +465,70 @@ export function parsePostReceipt(
   return `${phase} ? ohne Bestätigung`
 }
 
-export function formatCounts(counts: ThreadCounts): string {
-  const parts: string[] = []
-  if (counts.active > 0) parts.push(`${counts.active} aktiv`)
-  if (counts.blocked > 0) parts.push(`${counts.blocked} blockiert`)
-  if (counts.stale > 0) parts.push(`${counts.stale} verwaist`)
-  return parts.length > 0 ? parts.join(', ') : 'nichts offen'
+// The band colors each part by its own level: green ok, yellow warning, red
+// error, dim for plain information. A reachable channel therefore stays green
+// while a stale thread or a pending update beside it shows yellow.
+export type StatusLevel = 'ok' | 'warning' | 'error' | 'info'
+
+export interface StatusPart {
+  readonly text: string
+  readonly level: StatusLevel
 }
 
-export function formatStatusLine(current: BuzzUiState): string {
-  const segments: string[] = []
+const LEVEL_COLOR = { ok: 'success', warning: 'warning', error: 'error' } as const
+
+function countParts(counts: ThreadCounts): StatusPart[] {
+  const parts: StatusPart[] = []
+  if (counts.active > 0) parts.push({ text: `${counts.active} aktiv`, level: 'ok' })
+  if (counts.blocked > 0) parts.push({ text: `${counts.blocked} blockiert`, level: 'warning' })
+  if (counts.stale > 0) parts.push({ text: `${counts.stale} verwaist`, level: 'warning' })
+  return parts.length > 0 ? parts : [{ text: 'nichts offen', level: 'ok' }]
+}
+
+export function formatCounts(counts: ThreadCounts): string {
+  return countParts(counts)
+    .map((part) => part.text)
+    .join(', ')
+}
+
+function receiptLevel(receipt: string): StatusLevel {
+  if (receipt.includes('✗')) return 'error'
+  if (receipt.includes('✓')) return 'ok'
+  return 'warning'
+}
+
+export function statusParts(current: BuzzUiState): StatusPart[] {
+  const parts: StatusPart[] = []
   const ch = current.channel
   if (!ch) {
-    segments.push('Buzz: prüft …')
+    parts.push({ text: 'Buzz: prüft …', level: 'info' })
   } else if (ch.ok) {
-    segments.push(`Buzz ✓ ${ch.repoId ?? 'Kanal'} · ${formatCounts(ch.counts)}`)
+    parts.push({ text: `Buzz ✓ ${ch.repoId ?? 'Kanal'}`, level: 'ok' }, ...countParts(ch.counts))
   } else if (ch.error === 'kein Projektkanal für diesen Ordner') {
-    segments.push('Buzz: kein Projektkanal')
+    parts.push({ text: 'Buzz: kein Projektkanal', level: 'info' })
   } else {
-    segments.push(`Buzz ✗ ${ch.error ?? 'Fehler'}`)
+    parts.push({ text: `Buzz ✗ ${ch.error ?? 'Fehler'}`, level: 'error' })
   }
 
   const hv = current.doctor?.helperVersion
   if (hv && hv !== current.pluginVersion) {
-    segments.push(`Helper ${hv} ≠ Plugin ${current.pluginVersion}`)
+    parts.push({ text: `Helper ${hv} ≠ Plugin ${current.pluginVersion}`, level: 'warning' })
   } else {
-    segments.push(`v${current.pluginVersion}`)
+    parts.push({ text: `v${current.pluginVersion}`, level: 'info' })
   }
 
   if (current.update?.installedPendingReload) {
-    segments.push('Neu laden (/reload-plugins)')
+    parts.push({ text: 'Neu laden (/reload-plugins)', level: 'warning' })
   } else if (current.update?.availableVersion) {
-    segments.push(`Update ${current.update.availableVersion}`)
+    parts.push({ text: `Update ${current.update.availableVersion}`, level: 'warning' })
   }
 
   if (current.lastPost) {
-    segments.push(current.lastPost)
+    parts.push({ text: current.lastPost, level: receiptLevel(current.lastPost) })
   }
 
-  segments.push('/buzz-ui')
-  return segments.join(' · ')
+  parts.push({ text: '/buzz-ui', level: 'info' })
+  return parts
 }
 
 function nowHHMM(): string {
@@ -551,8 +575,9 @@ async function readHost($: EngineInterface): Promise<HelperHost> {
   return { isWindows, home }
 }
 
+// Redraws the band and the pane. `$.ui.status` is not used: Claude Code draws
+// it as a yellow `⚠ <plugin>:` notice, whatever the text says.
 function syncUi($: EngineInterface): void {
-  $.ui.status(formatStatusLine(state))
   $.ui.invalidate('ui.render')
 }
 
@@ -848,6 +873,9 @@ export const register: Register = (on, options) => {
     lastUpstreamResult = { version: null, source: null, marketplace: DEFAULT_MARKETPLACE }
     notifiedVersion = null
     updating = false
+    // Up to 0.39.0 the state was a pinned status notice; a plugin reload
+    // would otherwise leave that last notice standing beside the band.
+    $.ui.status(undefined)
     syncUi($)
     void refresh($, options, true)
     $.clock.every(REFRESH_MS, () => void refresh($, options, false))
@@ -887,6 +915,21 @@ export const register: Register = (on, options) => {
       void refresh($, options, false)
     }
     return ran
+  }).catch(($, e, next) => next(e))
+
+  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
+    if (e.props.hasSurvey) return next(e)
+    const { Text } = $.ui.resolve(e)
+    const children: RenderElement[] = []
+    statusParts(state).forEach((part, index) => {
+      if (index > 0) children.push(Text({ dimColor: true, children: ' · ' }))
+      children.push(
+        part.level === 'info'
+          ? Text({ dimColor: true, children: part.text })
+          : Text({ color: LEVEL_COLOR[part.level], children: part.text }),
+      )
+    })
+    return Text({ wrap: 'truncate-end', children })
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane' }, ($, e) => {

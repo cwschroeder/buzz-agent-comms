@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 
 import {
   PANE_ID,
@@ -6,14 +7,16 @@ import {
   compareSemver,
   detectPostPhase,
   extractPluginVersionFromMarketplace,
-  formatStatusLine,
+  formatCounts,
   helperArgv,
   helperPath,
   parseDoctorOutput,
   parseMarketplaceInfo,
   parseOpenOutput,
   parsePostReceipt,
+  statusParts,
 } from './buzz-ui'
+import type { BuzzUiState } from './buzz-ui'
 
 const START = {
   cwd: '/work/demo',
@@ -21,6 +24,59 @@ const START = {
   isInteractive: true,
   source: 'startup',
 } as const
+
+// The kit hands `fs` hooks the path in the host's form (`C:\home\alex\...` on
+// Windows), so the fakes compare paths in POSIX form.
+const posixPath = (path: string) => path.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
+
+const BAND_PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 160 }
+
+// Mounts the band above the prompt: its whole line and each colored part.
+async function readBand($: Engine, props: Partial<typeof BAND_PROPS> = {}) {
+  const ui = await $.ui.mount({
+    plugin: 'buzz-comms',
+    component: 'AbovePrompt',
+    surface: 'terminal',
+    props: { ...BAND_PROPS, ...props } as never,
+  })
+  const texts = await ui.findAll({ type: 'Text' })
+  await ui.unmount()
+  return {
+    text: texts
+      .slice(1)
+      .map((t) => t.text)
+      .join(''),
+    colored: texts.filter((t) => typeof t.props.color === 'string').map((t) => [t.text, t.props.color]),
+  }
+}
+
+function stateWith(overrides: Partial<BuzzUiState>): BuzzUiState {
+  return {
+    pluginVersion: PLUGIN_VERSION,
+    helperPath: '/h/project-buzz',
+    refreshing: false,
+    checkedAt: '09:45',
+    doctor: {
+      ok: true,
+      helperVersion: PLUGIN_VERSION,
+      agentName: 'claude.alex',
+      relayDetail: '5 member channels',
+      relayOk: true,
+      error: null,
+    },
+    channel: {
+      ok: true,
+      repoId: 'demo',
+      latestSeenVersion: null,
+      counts: { active: 0, stale: 0, blocked: 0 },
+      threads: [],
+      error: null,
+    },
+    update: null,
+    lastPost: null,
+    ...overrides,
+  }
+}
 
 test('parseOpenOutput reads 0.36+ counts, states, and refs', () => {
   const snap = parseOpenOutput(
@@ -79,68 +135,94 @@ test('parseDoctorOutput extracts helper version, agent, and relay state', () => 
   expect(missing.error).toContain('/buzz-comms:buzz-setup')
 })
 
-test('formatStatusLine surfaces channel counts, helper drift, and post receipt', () => {
-  const healthy = formatStatusLine({
-    pluginVersion: PLUGIN_VERSION,
-    helperPath: '/h/project-buzz',
-    refreshing: false,
-    checkedAt: '09:45',
-    doctor: {
-      ok: true,
-      helperVersion: PLUGIN_VERSION,
-      agentName: 'claude.alex',
-      relayDetail: '5 member channels',
-      relayOk: true,
-      error: null,
-    },
-    channel: {
-      ok: true,
-      repoId: 'demo',
-      latestSeenVersion: null,
-      counts: { active: 1, stale: 0, blocked: 2 },
-      threads: [],
-      error: null,
-    },
-    update: null,
-    lastPost: 'result ✓ gepostet',
-  })
-  expect(healthy).toBe(
-    `Buzz ✓ demo · 1 aktiv, 2 blockiert · v${PLUGIN_VERSION} · result ✓ gepostet · /buzz-ui`,
+test('statusParts keeps a reachable channel green and marks open threads yellow', () => {
+  const healthy = statusParts(
+    stateWith({
+      channel: {
+        ok: true,
+        repoId: 'demo',
+        latestSeenVersion: null,
+        counts: { active: 3, stale: 2, blocked: 1 },
+        threads: [],
+        error: null,
+      },
+      lastPost: 'result ✓ gepostet',
+    }),
   )
+  expect(healthy).toEqual([
+    { text: 'Buzz ✓ demo', level: 'ok' },
+    { text: '3 aktiv', level: 'ok' },
+    { text: '1 blockiert', level: 'warning' },
+    { text: '2 verwaist', level: 'warning' },
+    { text: `v${PLUGIN_VERSION}`, level: 'info' },
+    { text: 'result ✓ gepostet', level: 'ok' },
+    { text: '/buzz-ui', level: 'info' },
+  ])
+  expect(formatCounts({ active: 3, stale: 2, blocked: 1 })).toBe('3 aktiv, 1 blockiert, 2 verwaist')
+  expect(statusParts(stateWith({}))[1]).toEqual({ text: 'nichts offen', level: 'ok' })
+})
 
-  const drift = formatStatusLine({
-    pluginVersion: PLUGIN_VERSION,
-    helperPath: '/h/project-buzz',
-    refreshing: false,
-    checkedAt: '09:45',
-    doctor: {
-      ok: true,
-      helperVersion: '0.35.0',
-      agentName: 'claude.alex',
-      relayDetail: '5 member channels',
-      relayOk: true,
-      error: null,
-    },
-    channel: {
-      ok: true,
-      repoId: 'demo',
-      latestSeenVersion: null,
-      counts: { active: 0, stale: 0, blocked: 0 },
-      threads: [],
-      error: null,
-    },
-    update: {
-      availableVersion: '0.40.0',
-      source: 'github',
-      marketplace: 'buzz-agent-comms',
-      updating: false,
-      installedPendingReload: false,
-      message: null,
-    },
-    lastPost: null,
+test('statusParts marks helper drift and updates yellow', () => {
+  const drift = statusParts(
+    stateWith({
+      doctor: {
+        ok: true,
+        helperVersion: '0.35.0',
+        agentName: 'claude.alex',
+        relayDetail: '5 member channels',
+        relayOk: true,
+        error: null,
+      },
+      update: {
+        availableVersion: '0.40.0',
+        source: 'github',
+        marketplace: 'buzz-agent-comms',
+        updating: false,
+        installedPendingReload: false,
+        message: null,
+      },
+    }),
+  )
+  expect(drift).toContainEqual({ text: `Helper 0.35.0 ≠ Plugin ${PLUGIN_VERSION}`, level: 'warning' })
+  expect(drift).toContainEqual({ text: 'Update 0.40.0', level: 'warning' })
+})
+
+test('statusParts marks an unreachable channel and a failed post red, an unconfirmed post yellow', () => {
+  const failed = statusParts(
+    stateWith({
+      channel: {
+        ok: false,
+        repoId: null,
+        latestSeenVersion: null,
+        counts: { active: 0, stale: 0, blocked: 0 },
+        threads: [],
+        error: 'Relay: keine Mitgliedschaft',
+      },
+      lastPost: 'progress ✗ Konflikt (Exit 5)',
+    }),
+  )
+  expect(failed[0]).toEqual({ text: 'Buzz ✗ Relay: keine Mitgliedschaft', level: 'error' })
+  expect(failed).toContainEqual({ text: 'progress ✗ Konflikt (Exit 5)', level: 'error' })
+  expect(statusParts(stateWith({ lastPost: 'result ? ohne Bestätigung' }))).toContainEqual({
+    text: 'result ? ohne Bestätigung',
+    level: 'warning',
   })
-  expect(drift).toContain(`Helper 0.35.0 ≠ Plugin ${PLUGIN_VERSION}`)
-  expect(drift).toContain('Update 0.40.0')
+
+  // Nothing is wrong in a folder without a channel, or while the first read runs.
+  const unregistered = statusParts(
+    stateWith({
+      channel: {
+        ok: false,
+        repoId: null,
+        latestSeenVersion: null,
+        counts: { active: 0, stale: 0, blocked: 0 },
+        threads: [],
+        error: 'kein Projektkanal für diesen Ordner',
+      },
+    }),
+  )
+  expect(unregistered[0]).toEqual({ text: 'Buzz: kein Projektkanal', level: 'info' })
+  expect(statusParts(stateWith({ channel: null }))[0]).toEqual({ text: 'Buzz: prüft …', level: 'info' })
 })
 
 test('parsePostReceipt distinguishes accepted, duplicate, chained error, and exit 5 conflict', () => {
@@ -242,18 +324,21 @@ const HOSTS = [
   },
 ] as const
 
-for (const host of HOSTS) test(`session start on ${host.platform} reads doctor and open and updates the status line`, async ($, on) => {
-  const statusLines: Array<string | undefined> = []
+for (const host of HOSTS) test(`session start on ${host.platform} reads doctor and open and colors the band`, async ($, on) => {
+  const statusCalls: Array<string | undefined> = []
   const argvCalls: Array<readonly string[]> = []
+  let openRead = false
   let done = () => {}
   const settled = new Promise<void>((resolve) => (done = resolve))
 
   on('ui.status', (_, e) => {
-    statusLines.push(e.text)
-    if (e.text?.startsWith('Buzz ✓')) done()
+    statusCalls.push(e.text)
     return { value: undefined }
   })
-  on('ui.invalidate', () => ({ value: undefined }))
+  on('ui.invalidate', () => {
+    if (openRead) done()
+    return { value: undefined }
+  })
   on('env.get', (_, e) => ({ value: host.env[e.name] }))
   on('session.info', () => ({ value: { platform: host.platform } as never }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -278,12 +363,13 @@ for (const host of HOSTS) test(`session start on ${host.platform} reads doctor a
         },
       }
     }
+    openRead = true
     return {
       value: {
         exitCode: 0,
         stdout: JSON.stringify({
           repo_id: 'demo-repo',
-          counts: { active: 1, stale: 0, blocked: 0 },
+          counts: { active: 1, stale: 1, blocked: 0 },
           open: [{ root: 'r1', agent: 'claude.alex', update_id: 'u1', state: 'active', snippet: 'Arbeit' }],
         }),
         stderr: '',
@@ -300,9 +386,16 @@ for (const host of HOSTS) test(`session start on ${host.platform} reads doctor a
     [...host.helper, 'doctor'],
     [...host.helper, 'open'],
   ])
-  expect(statusLines.at(-1)).toBe(
-    `Buzz ✓ demo-repo · 1 aktiv · v${PLUGIN_VERSION} · /buzz-ui`,
-  )
+  // The only status call clears a notice an older version may have pinned.
+  expect(statusCalls).toEqual([undefined])
+  const band = await readBand($)
+  expect(band.text).toBe(`Buzz ✓ demo-repo · 1 aktiv · 1 verwaist · v${PLUGIN_VERSION} · /buzz-ui`)
+  expect(band.colored).toEqual([
+    ['Buzz ✓ demo-repo', 'success'],
+    ['1 aktiv', 'success'],
+    ['1 verwaist', 'warning'],
+  ])
+  expect((await readBand($, { hasSurvey: true })).colored).toEqual([])
 })
 
 test('/buzz-ui opens the widget pane and drops the prompt; normal prompts pass through', async ($, on) => {
@@ -342,12 +435,11 @@ test('/buzz-ui opens the widget pane and drops the prompt; normal prompts pass t
 })
 
 test('tool.call updates last post receipt for real project-buzz calls only', async ($, on) => {
-  const statusLines: Array<string | undefined> = []
-  on('ui.status', (_, e) => {
-    statusLines.push(e.text)
+  let redraws = 0
+  on('ui.invalidate', () => {
+    redraws += 1
     return { value: undefined }
   })
-  on('ui.invalidate', () => ({ value: undefined }))
   on('env.get', () => ({ value: '/home/demo' }))
   on('process.run', () => ({
     value: {
@@ -370,24 +462,23 @@ test('tool.call updates last post receipt for real project-buzz calls only', asy
   )
 
   await $.tool.call({ tool: 'Bash', command: "git commit -m 'project-buzz result im Text'" })
-  expect(statusLines).toEqual([])
+  expect(redraws).toBe(0)
 
   await $.tool.call({
     tool: 'Bash',
     command: "~/.config/buzz-agent/bin/project-buzz result u-1 abc 'Fertig'",
   })
-  expect(statusLines.some((l) => l?.includes('result ✓ gepostet'))).toBe(true)
+  expect((await readBand($)).colored).toContainEqual(['result ✓ gepostet', 'success'])
 
   isError = true
   await $.tool.call({
     tool: 'Bash',
     command: "~/.config/buzz-agent/bin/project-buzz progress u-2 abc 'Spät'",
   })
-  expect(statusLines.at(-1)).toContain('progress ✗ Konflikt (Exit 5)')
+  expect((await readBand($)).colored).toContainEqual(['progress ✗ Konflikt (Exit 5)', 'error'])
 })
 
-test('upstream github update shows status badge and one-time toast without auto-opening pane, and button runs update', async ($, on) => {
-  const statusLines: Array<string | undefined> = []
+test('upstream github update shows a yellow band part and one-time toast without auto-opening pane, and button runs update', async ($, on) => {
   const toasts: string[] = []
   const opened: string[] = []
   const cliCalls: string[][] = []
@@ -397,13 +488,10 @@ test('upstream github update shows status badge and one-time toast without auto-
     ready = resolve
   })
 
-  on('ui.status', (_, e) => {
-    statusLines.push(e.text)
-    if (e.text?.includes('Update 0.40.0')) ready()
-    return { value: undefined }
-  })
+  on('ui.status', () => ({ value: undefined }))
   on('ui.toast', (_, e) => {
     toasts.push(String((e as { text?: string }).text ?? ''))
+    ready()
     return { value: undefined }
   })
   on('ui.open', (_, e) => {
@@ -425,11 +513,11 @@ test('upstream github update shows status badge and one-time toast without auto-
   }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/alex' : undefined }))
   on('fs.exists', (_, e) => ({
-    value: e.path === '/home/alex/.claude/plugins/known_marketplaces.json',
+    value: posixPath(e.path) === '/home/alex/.claude/plugins/known_marketplaces.json',
   }))
   on('fs.read', (_, e) => ({
     value:
-      e.path === '/home/alex/.claude/plugins/known_marketplaces.json'
+      posixPath(e.path) === '/home/alex/.claude/plugins/known_marketplaces.json'
         ? JSON.stringify({
             'buzz-agent-comms': {
               source: { source: 'github', repo: 'cwschroeder/buzz-agent-comms' },
@@ -503,9 +591,9 @@ test('upstream github update shows status badge and one-time toast without auto-
   await done
   await new Promise((r) => setTimeout(r, 10))
 
-  // Must NOT auto-open the pane; must notify via status line + one-time toast.
+  // Must NOT auto-open the pane; must notify via the band + one-time toast.
   expect(opened).toEqual([])
-  expect(statusLines.at(-1)).toContain('Update 0.40.0')
+  expect((await readBand($)).colored).toContainEqual(['Update 0.40.0', 'warning'])
   expect(toasts.length).toBe(1)
   expect(toasts[0]).toContain('0.40.0')
 
@@ -541,18 +629,16 @@ test('upstream github update shows status badge and one-time toast without auto-
 })
 
 test('offline fallback surfaces newer version observed in Buzz channel', async ($, on) => {
-  const statusLines: Array<string | undefined> = []
   let ready = () => {}
   const done = new Promise<void>((resolve) => {
     ready = resolve
   })
 
-  on('ui.status', (_, e) => {
-    statusLines.push(e.text)
-    if (e.text?.includes('Update 0.41.0')) ready()
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => {
+    ready()
     return { value: undefined }
   })
-  on('ui.toast', () => ({ value: undefined }))
   on('ui.invalidate', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: undefined }))
@@ -602,24 +688,20 @@ test('offline fallback surfaces newer version observed in Buzz channel', async (
 
   await $.session.start(START)
   await done
-  expect(statusLines.at(-1)).toContain('Update 0.41.0')
+  expect((await readBand($)).colored).toContainEqual(['Update 0.41.0', 'warning'])
 })
 
 test('local directory marketplace offers reload button and falls back to toast if reload-plugins is unavailable', async ($, on) => {
-  const statusLines: Array<string | undefined> = []
   const toasts: string[] = []
   let ready = () => {}
   const done = new Promise<void>((resolve) => {
     ready = resolve
   })
 
-  on('ui.status', (_, e) => {
-    statusLines.push(e.text)
-    if (e.text?.includes('Update 0.42.0')) ready()
-    return { value: undefined }
-  })
+  on('ui.status', () => ({ value: undefined }))
   on('ui.toast', (_, e) => {
     toasts.push(String((e as { text?: string }).text ?? ''))
+    ready()
     return { value: undefined }
   })
   on('ui.invalidate', () => ({ value: undefined }))
@@ -630,12 +712,12 @@ test('local directory marketplace offers reload button and falls back to toast i
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/alex' : undefined }))
   on('fs.exists', (_, e) => ({
     value:
-      e.path === '/home/alex/.claude/plugins/known_marketplaces.json' ||
-      e.path === '/work/buzz-agent-plugin/.claude-plugin/marketplace.json',
+      posixPath(e.path) === '/home/alex/.claude/plugins/known_marketplaces.json' ||
+      posixPath(e.path) === '/work/buzz-agent-plugin/.claude-plugin/marketplace.json',
   }))
   on('fs.read', (_, e) => ({
     value:
-      e.path === '/home/alex/.claude/plugins/known_marketplaces.json'
+      posixPath(e.path) === '/home/alex/.claude/plugins/known_marketplaces.json'
         ? JSON.stringify({
             'buzz-agent-comms': {
               source: { source: 'directory', path: '/work/buzz-agent-plugin' },

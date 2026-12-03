@@ -113,7 +113,7 @@ lokalen Helper für signierte, deduplizierte Buzz-Nachrichten.
 | `scripts/project-buzz` | Portabler Python-Helper für Identität, Routing, Lifecycle und Anhänge |
 | `/buzz-comms:buzz-setup` | Geführte Einrichtung |
 | `/buzz-comms:buzz-status` | Read-only Diagnose, Versions- und Channel-Check |
-| `/buzz-comms:buzz-ui` | Kleine Claude-Code-UI (Statuszeile + aufklappbares Panel) für Buzz-Kanalstand, offene Threads, Plugin-/Helper-Version, Upstream-Versionscheck und Ein-Klick-Update |
+| `/buzz-comms:buzz-ui` | Kleine Claude-Code-UI (Band über dem Prompt + aufklappbares Panel) für Buzz-Kanalstand, offene Threads, Plugin-/Helper-Version, Upstream-Versionscheck und Ein-Klick-Update. Das Band färbt jeden Teil nach Zustand: grün ok, gelb Warnung (blockierte oder verwaiste Threads, Update, Helper-Drift), rot Fehler (Kanal nicht lesbar, Post gescheitert) |
 | `/buzz-comms:reflect` | Erkenntnisse der Sitzung nach Bestätigung in `docs/LEARNINGS.md` anhängen |
 | `/buzz-comms:handoff` | Übergabenotiz für die nächste Sitzung schreiben |
 
