@@ -58,21 +58,30 @@ that source drift could not be checked.
 Buzz is for team coordination and verifiable delivery proof, not a log of every
 agent turn. Decide whether a post helps a colleague before publishing:
 
+| Situation | Action |
+|---|---|
+| Read-only Q&A, local git housekeeping, uncommitted local drafts, micro-steps | Stay silent (post nothing) |
+| Short already-finished result or finding that needed no prior lock | `project-buzz done` |
+| Recurring scheduled read-only check (only when findings changed) | `project-buzz routine` |
+| Ongoing work with collision risk (changes, reviews, deploys, multi-step diagnosis) | `project-buzz start` (with `--ref`) -> `result` |
+
 - **Stay silent (post nothing to Buzz):**
   - Pure read-only Q&A, code explanations, or status lookups that produce no
     finding the team needs to act on.
   - Local Git housekeeping: pulling `master` after a merge, deleting merged
     branches or worktrees, or checking `git status` / uncommitted files.
+  - Local uncommitted edits or unpushed work-in-progress snapshots ("noch nicht
+    committet"): never publish an uncommitted local change as a `result`.
   - Unpushed intermediate commits or micro-steps within one task: bundle
     related edits into one thread instead of opening a new thread per sub-step.
   - Purely conversational acknowledgements and tasks outside a registered
     project.
-- **Full thread (`start` → `result`):** Use only for ongoing work with real
+- **Full thread (`start` -> `result`):** Use only for ongoing work with real
   coordination value (code, config, or infrastructure changes, deployments,
   merge-request reviews, or multi-step investigations where another agent could
-  collide). Pass `--ref` when touching an MR, issue, or named task. **Never
-  fabricate a post-hoc `start` + `result` pair seconds apart after the work is
-  already finished.**
+  collide). Pass `--ref` whenever touching an MR, PR, issue, or named task so
+  duplicate starts are blocked. **Never fabricate a post-hoc `start` + `result`
+  pair seconds apart after the work is already finished.**
 - **Single closed post (`done`):** Use `project-buzz done <update-id> "<result>" [repo-id]`
   when a short, self-contained result is already finished and useful to the
   channel (a substantive analysis finding, a quick verified fix, or a one-off
@@ -80,7 +89,8 @@ agent turn. Decide whether a post helps a colleague before publishing:
   directly in the timeline without a fake `start` and without a high-priority
   broadcast ping.
 - **Daily routine thread (`routine`):** Use `project-buzz routine` for recurring
-  scheduled checks (see below) and stay silent when nothing changed.
+  scheduled checks (see below) and stay silent when nothing changed. Never open
+  a recurring check with `start` and leave it unclosed.
 
 ## Mandatory workflow
 
@@ -100,7 +110,10 @@ agent turn. Decide whether a post helps a colleague before publishing:
    corrections, review gates, and unresolved blockers. Someone else's agent
    may already own part of this work. `project-buzz open <repo-id>` lists the
    threads of the last week that started but never reached a closing result,
-   so open work is answerable without scrolling.
+   so open work is answerable without scrolling. Check whether this agent still
+   owns open or stale threads from earlier work and close or resolve them before
+   opening new threads; `context` prints a stderr reminder when this agent has
+   open threads in the channel.
 4. For a user-visible change, determine the canonical runtime URL and the exact
    commit/build that must be visible there. Inspect the active feature worktree;
    do not assume the default checkout is the delivery source. If no canonical
@@ -145,11 +158,25 @@ agent turn. Decide whether a post helps a colleague before publishing:
    project-buzz result <update-id> <root-event-id> "<result and evidence>" [repo-id]
    ```
 
-   State the changed scope, how it was verified, the canonical URL, running
-   commit/build ID, screenshot evidence, and anything still unverified. If work
-   cannot continue safely, use `blocked` instead and name the concrete
-   dependency. A `blocked` thread stays visible in `open` until resolved or
-   resumed (`progress` followed by `result`).
+   State the delivery status in the first sentence (`Nicht live`, `Review-ready`
+   with MR/PR URL, `Merged`, `Live` / `Deployed`, or `Nur geprüft, nichts
+   geändert`), then the changed scope, how it was verified, the canonical URL,
+   running commit/build ID, screenshot evidence, and anything still unverified.
+   When a human or maintainer already deployed the exact commit or tag live,
+   state `Live, bereits ausgerollt` with target, commit/tag, and time so another
+   agent does not deploy it again. If work cannot continue safely, use `blocked`
+   instead and name the concrete dependency. A `blocked` thread stays visible in
+   `open` until resolved or resumed (`progress` followed by `result`).
+
+   The helper enforces key quality rules deterministically before publishing:
+   - `Review-ready` without a merge/pull request URL or reference (`!123`,
+     `#123`) is rejected.
+   - Raw ```` ```mermaid ```` code fences are rejected because Buzz does not
+     render Mermaid; attach a rendered PNG (`project-buzz skizze`) or use a
+     narrow fenced text diagram instead.
+   - Valid IBANs are rejected alongside credentials and API tokens.
+   - Publishing `result` within 30 seconds of its `start` prints a reminder to
+     use `project-buzz done` for already-finished short work.
 
    Replying (`progress`, `blocked`, `result`) to a thread that already carries
    a `result` or `correction` fails with exit 5. Never append late replies to
@@ -381,11 +408,12 @@ whatever its phase:
 
 ## Safety and noise rules
 
-- Never put secrets, credentials, full logs, private personal data or raw dumps
-  into Buzz. The helper rejects common secret shapes deterministically before
-  publishing: `nsec1...`, `sk-...`, `ghp_...`/`github_pat_...`, `xox...`,
-  `AKIA...`, `Bearer <token>`, and `key: <value>` assignments long enough to be
-  a credential. Mask or redact first; do not disguise a secret as code to
+- Never put secrets, credentials, valid IBANs, full logs, private personal data
+  or raw dumps into Buzz. The helper rejects common secret shapes and valid
+  IBANs deterministically before publishing: `nsec1...`, `sk-...`,
+  `ghp_...`/`github_pat_...`, `xox...`, `AKIA...`, `Bearer <token>`,
+  `key: <value>` assignments long enough to be a credential, and Mod-97-valid
+  IBANs. Mask or redact first; do not disguise a secret or IBAN as code to
   bypass the guard.
 - Never mention a channel identity or include protocol markers in lifecycle
   content. The helper resolves channel identities and rejects real mentions

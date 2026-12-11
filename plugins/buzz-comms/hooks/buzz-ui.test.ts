@@ -530,8 +530,8 @@ test('upstream github update shows a yellow band part and one-time toast without
       status: 200,
       headers: {},
       body: JSON.stringify({
-        metadata: { version: '0.40.0' },
-        plugins: [{ name: 'buzz-comms', version: '0.40.0' }],
+        metadata: { version: '0.99.0' },
+        plugins: [{ name: 'buzz-comms', version: '0.99.0' }],
       }),
     },
   }))
@@ -593,9 +593,9 @@ test('upstream github update shows a yellow band part and one-time toast without
 
   // Must NOT auto-open the pane; must notify via the band + one-time toast.
   expect(opened).toEqual([])
-  expect((await readBand($)).colored).toContainEqual(['Update 0.40.0', 'warning'])
+  expect((await readBand($)).colored).toContainEqual(['Update 0.99.0', 'warning'])
   expect(toasts.length).toBe(1)
-  expect(toasts[0]).toContain('0.40.0')
+  expect(toasts[0]).toContain('0.99.0')
 
   // Mount the Pane and press the Update button.
   const ui = await $.ui.mount({

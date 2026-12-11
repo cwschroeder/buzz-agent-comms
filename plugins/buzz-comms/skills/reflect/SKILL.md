@@ -125,11 +125,24 @@ A correction names its target so the link is visible:
 If the session also produced open work, add or update the row in
 `tasks/tasks.md` in the same pass, with status and date.
 
+## Cross-project knowledge
+
+Some teams maintain a central knowledge repository alongside individual project
+repositories. If an insight from this session holds beyond the current project
+(a recurring trap, check step, mapping rule, or tool defect), distinguish it
+from project-only facts:
+
+- Project-specific facts stay in this project's `docs/LEARNINGS.md`.
+- Cross-project insights can be proposed for the shared knowledge repository
+  after removing all customer names, identifiers, and real data (cite project
+  experience and month instead of a customer).
+
 ## Personal preferences
 
-A preference about how the user wants to be worked with is not project memory
-and does not belong in a versioned repository file. When the session produced
-one, say so and offer to add it to a `CLAUDE.md` instead: the project's file
-when it concerns everyone on the project, the user's own personal one when it
-concerns only them. Wait for the user to choose the file. Never write to a
-`CLAUDE.md` unasked.
+A preference about how the user wants to be worked with, or a machine-local
+environment note without credentials, is not project memory and does not belong
+in a versioned repository file. When the session produced one, say so and offer
+to add it to gitignored `CLAUDE.local.md` (personal/local only) or, if it
+actually concerns everyone on the project, to `AGENTS.md` (with `CLAUDE.md`
+pointing to `@AGENTS.md`). Never put credentials in `CLAUDE.local.md`, and
+never write to `AGENTS.md`, `CLAUDE.md`, or `CLAUDE.local.md` unasked.

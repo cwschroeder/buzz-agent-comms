@@ -79,11 +79,13 @@ MESSAGES_MAX_PAGES = 10
 # A lifecycle thread that reached its result this soon after the start is a
 # notification, not parallel work, so `context` hides it by default.
 QUICK_THREAD_SECONDS = 300
+# A `result` posted within this many seconds of its `start` hints at `done`.
+QUICK_RESULT_HINT_SECONDS = 30
 CONTEXT_DEFAULT_LIMIT = 20
 OPEN_DEFAULT_HOURS = 168
 
 MAX_CONTENT = 16000
-HELPER_VERSION = "0.39.1"
+HELPER_VERSION = "0.40.0"
 FORBIDDEN_IN_CONTENT = ("[PILOT-", "[AGENT-", "[FABRIK-AUFTRAG:", "[FABRIK-ERGEBNIS:")
 LIFECYCLE_PHASES = ("start", "progress", "blocked", "result")
 GERMAN_ASCII_SUBSTITUTION_RE = re.compile(
@@ -117,6 +119,37 @@ SECRET_PATTERNS = (
             r"auth[_-]?tag)\b\s*[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9+/._\-]{16,}"
         ),
     ),
+)
+
+# ISO 13616 IBAN lengths for Mod-97 verification (blocks real bank accounts
+# without triggering on hashes, serial numbers, or masked placeholders).
+IBAN_COUNTRY_LENGTHS = {
+    "AD": 24, "AE": 23, "AL": 28, "AT": 20, "AZ": 28, "BA": 20, "BE": 16,
+    "BG": 22, "BH": 22, "BR": 29, "BY": 28, "CH": 21, "CR": 22, "CY": 28,
+    "CZ": 24, "DE": 22, "DK": 18, "DO": 28, "EE": 20, "EG": 29, "ES": 24,
+    "FI": 18, "FO": 18, "FR": 27, "GB": 22, "GE": 22, "GI": 23, "GL": 18,
+    "GR": 27, "GT": 28, "HR": 21, "HU": 28, "IE": 22, "IL": 23, "IQ": 23,
+    "IS": 26, "IT": 27, "JO": 30, "KW": 30, "KZ": 20, "LB": 28, "LC": 32,
+    "LI": 21, "LT": 20, "LU": 20, "LV": 21, "LY": 25, "MC": 27, "MD": 24,
+    "ME": 22, "MK": 19, "MR": 27, "MT": 31, "MU": 30, "NL": 18, "NO": 15,
+    "PK": 24, "PL": 28, "PS": 29, "PT": 25, "QA": 29, "RO": 24, "RS": 22,
+    "SA": 24, "SC": 31, "SD": 18, "SE": 24, "SI": 19, "SK": 24, "SM": 27,
+    "ST": 25, "SV": 28, "TL": 23, "TN": 24, "TR": 26, "UA": 29, "VA": 22,
+    "VG": 24, "XK": 20,
+}
+IBAN_PREFIX_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2})([0-9]{2})(?=[ \t-]?[A-Z0-9])")
+MERMAID_FENCE_RE = re.compile(
+    r"^ {0,3}(?:`{3,}|~{3,})[ \t]*mermaid\b",
+    re.MULTILINE | re.IGNORECASE,
+)
+REVIEW_READY_CLAIM_RE = re.compile(
+    r"(?<!nicht\s)(?<!not\s)(?<!kein\s)(?<!keine\s)\breview[- ]ready\b",
+    re.IGNORECASE,
+)
+REVIEW_READY_URL_RE = re.compile(r"(?:https?://|buzz://)\S+", re.IGNORECASE)
+REVIEW_READY_REF_RE = re.compile(
+    r"(?:\b(?:MR|PR)\s*(?:[!#]\d+|[0-9a-f]{8,64})\b|(?<![A-Za-z0-9])!\d+\b)",
+    re.IGNORECASE,
 )
 
 # A hung CLI must not hang the agent. Override via environment so tests can
@@ -1076,6 +1109,11 @@ def komm_check(content: str, profile: str, reason: str = "") -> Tuple[List[str],
             "Buzz zeigt <details> als Text an und klappt nichts ein. Belege als "
             "Liste unter einer Überschrift, Langes als Datei anhängen oder verlinken."
         )
+    if profile in ("buzz", "buzz-start") and MERMAID_FENCE_RE.search(content):
+        errors.append(
+            "Buzz rendert kein Mermaid. Ablauf als PNG anhängen "
+            "(project-buzz skizze) oder als schmales Textdiagramm im Codeblock darstellen."
+        )
     if (
         profile == "buzz"
         and words > limits["warn"]
@@ -1110,6 +1148,77 @@ def report_komm_check(content: str, profile: str, reason: str = "") -> None:
         raise UserError("komm-check: " + " ".join(errors))
 
 
+def is_valid_iban(candidate: str) -> bool:
+    """Verify an IBAN candidate by ISO 13616 country length and Mod-97 check."""
+    compact = re.sub(r"[\s-]+", "", candidate).upper()
+    expected = IBAN_COUNTRY_LENGTHS.get(compact[:2])
+    if expected is None or len(compact) != expected:
+        return False
+    if not re.fullmatch(r"[A-Z]{2}[0-9]{2}[A-Z0-9]+", compact):
+        return False
+    rearranged = compact[4:] + compact[:4]
+    remainder = 0
+    for char in rearranged:
+        if char.isdigit():
+            remainder = (remainder * 10 + int(char)) % 97
+        else:
+            remainder = (remainder * 100 + (ord(char) - 55)) % 97
+    return remainder == 1
+
+
+def contains_valid_iban(content: str) -> bool:
+    """Scan for ISO 13616 IBANs by exact country length and Mod-97 checksum."""
+    length = len(content)
+    for match in IBAN_PREFIX_RE.finditer(content):
+        country = match.group(1)
+        expected = IBAN_COUNTRY_LENGTHS.get(country)
+        if expected is None:
+            continue
+        chars = [country[0], country[1], match.group(2)[0], match.group(2)[1]]
+        pos = match.end()
+        while pos < length and len(chars) < expected:
+            ch = content[pos]
+            if ch in (" ", "\t", "-"):
+                if pos + 1 >= length or not (
+                    ("A" <= content[pos + 1] <= "Z") or ("0" <= content[pos + 1] <= "9")
+                ):
+                    break
+                pos += 1
+                continue
+            if ("A" <= ch <= "Z") or ("0" <= ch <= "9"):
+                chars.append(ch)
+                pos += 1
+                continue
+            break
+        if len(chars) != expected:
+            continue
+        if pos < length and content[pos].isalnum():
+            continue
+        if is_valid_iban("".join(chars)):
+            return True
+    return False
+
+
+def validate_review_ready(content: str) -> None:
+    """Require a merge/pull request URL or reference when claiming Review-ready."""
+    visible = strip_german_lint_exemptions(content)
+    if not REVIEW_READY_CLAIM_RE.search(visible):
+        return
+    if REVIEW_READY_URL_RE.search(content):
+        return
+    if REVIEW_READY_REF_RE.search(content):
+        sys.stderr.write(
+            "komm-check Hinweis: Review-ready nennt eine MR/PR-Nummer, aber "
+            "keine URL zum Merge- oder Pull-Request.\n"
+        )
+        return
+    raise UserError(
+        "Review-ready requires the URL of the merge or pull request (or a "
+        "Buzz PR reference). Open the request first, or report blocked "
+        "instead of Review-ready."
+    )
+
+
 def validate_content(content: str, profile: str = "buzz") -> str:
     if not content or len(content) > MAX_CONTENT:
         raise UserError(
@@ -1139,6 +1248,8 @@ def validate_content(content: str, profile: str = "buzz") -> str:
     secret_hits = sorted(
         {name for name, pattern in SECRET_PATTERNS if pattern.search(content)}
     )
+    if contains_valid_iban(content):
+        secret_hits = sorted(set(secret_hits) | {"iban"})
     if secret_hits:
         raise UserError(
             "Buzz project update must not contain secret material (matched: {0}). "
@@ -1375,8 +1486,11 @@ def read_thread(
 
 def ensure_thread_open(
     config: Dict[str, Any], channel_id: str, root_event_id: str
-) -> None:
-    """Refuse to post into a thread already closed by result or correction."""
+) -> Optional[int]:
+    """Refuse to post into a thread already closed by result or correction.
+
+    Returns the earliest `started` timestamp seen in the thread, if any.
+    """
     events = read_thread(config, channel_id, root_event_id)
     entries = []
     for event in events:
@@ -1396,10 +1510,36 @@ def ensure_thread_open(
                 closing["id"],
             )
         )
+    starts = [entry["created_at"] for entry in entries if entry["phase"] == "started"]
+    return min(starts) if starts else None
+
+
+def warn_own_open_threads(
+    events: List[Dict[str, Any]], agent: str, prefix: str = "context"
+) -> None:
+    """Remind the current agent on stderr when it still owns open threads."""
+    own = [
+        thread
+        for thread in collect_open_threads(events)
+        if thread["agent"] == agent
+    ]
+    if not own:
+        return
+    ids = ", ".join(
+        "{0} ({1})".format(thread["root"][:8], thread["state"])
+        for thread in own[:3]
+    )
+    extra = " +{0} more".format(len(own) - 3) if len(own) > 3 else ""
+    sys.stderr.write(
+        "{0}: {1} still has {2} open thread(s) in this channel ({3}{4}); "
+        "close or resolve them before opening a new one.\n".format(
+            prefix, agent, len(own), ids, extra
+        )
+    )
 
 
 def ensure_ref_free(
-    config: Dict[str, Any], channel_id: str, ref: str
+    config: Dict[str, Any], channel_id: str, ref: str, agent: Optional[str] = None
 ) -> None:
     """Refuse starting a duplicate thread while an active thread owns `ref`."""
     now = int(time.time())
@@ -1418,6 +1558,8 @@ def ensure_ref_free(
                     thread["lease_until"],
                 )
             )
+    if agent:
+        warn_own_open_threads(events, agent, prefix="start")
 
 
 def ensure_event_exists(
@@ -1462,6 +1604,8 @@ def publish(
     agent = agent_name(config)
     validate_update_id(update_id)
     validate_content(content, profile="buzz-start" if phase == "start" else "buzz")
+    if phase == "result":
+        validate_review_ready(content)
     if reply_to is not None:
         validate_root_event(reply_to)
     if supersedes is not None:
@@ -1491,17 +1635,26 @@ def publish(
         )
 
     try:
+        thread_start_ts = None  # type: Optional[int]
         if (
             reply_to is not None
             and check_thread
             and phase in ("progress", "blocked", "result")
             and not update_id.startswith("routine-")
         ):
-            ensure_thread_open(config, channel_id, reply_to)
+            thread_start_ts = ensure_thread_open(config, channel_id, reply_to)
         if phase == "start" and validated_ref is not None and not force:
-            ensure_ref_free(config, channel_id, validated_ref)
+            ensure_ref_free(config, channel_id, validated_ref, agent=agent)
         if supersedes is not None and check_thread:
             ensure_event_exists(config, channel_id, supersedes)
+        if phase == "result" and thread_start_ts is not None:
+            elapsed = int(time.time()) - thread_start_ts
+            if 0 <= elapsed <= QUICK_RESULT_HINT_SECONDS:
+                sys.stderr.write(
+                    "project-buzz Hinweis: Ergebnis kam {0} s nach Start. "
+                    "Für kurze, bereits fertige Ergebnisse 'project-buzz done' "
+                    "statt start + result nutzen.\n".format(elapsed)
+                )
 
         lease_until = (
             int(time.time()) + lease_seconds if lease_seconds is not None else None
@@ -2010,6 +2163,12 @@ def command_context(arguments: argparse.Namespace) -> int:
         if truncated:
             note += "; stopped after {0} pages".format(MESSAGES_MAX_PAGES)
         sys.stderr.write(note + "\n")
+    try:
+        current_agent = agent_name(config)
+    except UserError:
+        current_agent = ""
+    if current_agent:
+        warn_own_open_threads(events, current_agent, prefix="context")
     return 0
 
 

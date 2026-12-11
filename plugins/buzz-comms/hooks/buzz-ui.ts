@@ -16,7 +16,7 @@ import type { EngineInterface, PluginOptions, Register, RenderElement } from 'cl
 // prompt, one-time toast, and an explicit button inside `/buzz-ui`. Every hook
 // fails open so the UI never blocks work or tool calls.
 
-export const PLUGIN_VERSION = '0.39.1'
+export const PLUGIN_VERSION = '0.40.0'
 export const PANE_ID = 'buzz-comms-status'
 
 const DEFAULT_HELPER = '.config/buzz-agent/bin/project-buzz'

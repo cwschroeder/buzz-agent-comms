@@ -159,7 +159,22 @@ Bei Kundendaten minimiert und anonymisiert der Agent zuerst. Müssen Kundendaten
 verarbeitet werden, prüft er Modellanbieter, Endpunkt, Telemetrie und Fallbacks
 und nutzt standardmäßig einen lokalen oder unternehmenskontrollierten
 On-Premises-KI-Pfad ohne Cloud-Fallback. Ein nicht verifizierter Pfad gilt als
-Cloud-Pfad und wird nicht verwendet.
+Cloud-Pfad und wird nicht verwendet. Gegen Kunden- oder Produktivdatenbanken
+verbindet sich der Agent nur lesend über einen geprüften Read-Only-Zugang;
+schreibende Skripte entwirft er zur Prüfung und Ausführung durch Menschen.
+
+Für neue oder angeglichene Repositories definiert der Vertrag eine einheitliche
+Grundhygiene: `AGENTS.md` als maßgebliche Regeldatei (mit `@AGENTS.md` in
+`CLAUDE.md`), persönliche und lokale Umgebungshinweise ohne Zugangsdaten in
+`CLAUDE.local.md`, `.gitignore`-Ausschlüsse für `.env` und `.env.*` (mit
+`!.env.example`) sowie technische Lesesperren in `.claude/settings.json`
+(`permissions.deny`), weil reine Prompt-Regeln und der Planmodus keine
+technische Sperre ersetzen. Vor jedem Commit prüft der Agent
+`git branch --show-current`; veröffentlichte Stände tragen Semantic Versioning
+und unveränderliche annotierte Git-Tags (`vX.Y.Z`). Der Helper weist zusätzlich
+rohe `mermaid`-Codeblöcke, gültige IBANs (Mod-97) sowie `Review-ready`-Meldungen
+ohne MR-/PR-Beleg deterministisch ab und erinnert bei eigenen offenen Threads
+und Sekunden-Paaren (`start` + `result`) an `project-buzz done`.
 
 ## Installation
 

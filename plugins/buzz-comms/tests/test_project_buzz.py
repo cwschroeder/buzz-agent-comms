@@ -1769,6 +1769,47 @@ class PolicyContract(unittest.TestCase):
         ):
             self.assertIn(command, readme)
 
+    def test_engineering_contract_includes_repo_baseline_and_readonly_db_rules(self):
+        plugin = Path(__file__).resolve().parent.parent
+        contract = (
+            plugin / "skills" / "engineering-contract" / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        for phrase in (
+            "## Repository baseline and hygiene",
+            "`AGENTS.md`",
+            "`@AGENTS.md`",
+            "`CLAUDE.local.md`",
+            "permissions.deny",
+            "git branch --show-current",
+            "Semantic Versioning (`MAJOR.MINOR.PATCH`)",
+            "SELECT`-only",
+            "Behavioral instructions (including plan mode) do not replace technical data",
+        ):
+            self.assertIn(phrase, contract)
+
+    def test_communication_skill_forbids_uncommitted_results_and_documents_guards(self):
+        plugin = Path(__file__).resolve().parent.parent
+        skill = (
+            plugin / "skills" / "buzz-team-communication" / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        for phrase in (
+            "never publish an uncommitted local change as a `result`",
+            "Live, bereits ausgerollt",
+            "```mermaid",
+            "Mod-97-valid",
+            "within 30 seconds of its `start`",
+        ):
+            self.assertIn(phrase, skill)
+
+    def test_reflect_targets_claude_local_md_for_personal_preferences(self):
+        plugin = Path(__file__).resolve().parent.parent
+        reflect = (
+            plugin / "skills" / "reflect" / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("## Cross-project knowledge", reflect)
+        self.assertIn("`CLAUDE.local.md`", reflect)
+        self.assertIn("Never put credentials in `CLAUDE.local.md`", reflect)
+
 
 class IdentityPermissions(HelperTestCase):
     @unittest.skipIf(os.name == "nt", "POSIX permission bits do not apply on Windows")
@@ -3135,6 +3176,195 @@ class AgentVersionTracking(HelperTestCase):
         payload = json.loads(stdout.getvalue())
         self.assertEqual("0.39.0", payload["latest_seen_version"])
         self.assertEqual("agy", payload["agents"][0]["agent"])
+
+
+class ChannelQualityGuards(HelperTestCase):
+    """Deterministic guards for Mermaid, IBANs, Review-ready, open threads and quick pairs."""
+
+    def setUp(self):
+        super().setUp()
+        os.chdir(self.workspace)
+
+    def test_mermaid_fence_is_rejected_for_buzz_even_with_komm_lang(self):
+        content = "Ablauf:\n\n```mermaid\ngraph TD\n  A --> B\n```\n"
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = self.run_cli(["done", "u-mermaid-1", content])
+        self.assertEqual(1, code)
+        self.assertIn("Mermaid", stderr.getvalue())
+        self.assertEqual([], [c for c in self.calls() if c[:2] == ["messages", "send"]])
+
+        os.environ["KOMM_LANG"] = "Begründung"
+        try:
+            code2 = self.run_cli(["done", "u-mermaid-2", content])
+        finally:
+            del os.environ["KOMM_LANG"]
+        self.assertEqual(1, code2)
+        self.assertEqual([], [c for c in self.calls() if c[:2] == ["messages", "send"]])
+
+    def test_mermaid_word_in_prose_and_jira_profile_still_pass(self):
+        errors, _ = project_buzz.komm_check(
+            "Statt `mermaid` nutzen wir eine gerenderte Skizze.", "buzz"
+        )
+        self.assertEqual([], errors)
+        jira_errors, _ = project_buzz.komm_check(
+            "```mermaid\ngraph TD\n  A --> B\n```", "jira"
+        )
+        self.assertEqual([], jira_errors)
+
+    def test_valid_iban_is_rejected_as_secret_material(self):
+        # Official ISO 13616 / bank documentation synthetic test IBANs.
+        samples = (
+            "Konto DE89 3704 0044 0532 0130 00 im Export gefunden.",
+            "Betrag DE89 3704 0044 0532 0130 00 EUR offen.",
+            "Kompakt DE89370400440532013000 ohne Leerzeichen.",
+            "AT61 1904 3002 3457 3201 geprüft.",
+            "CH93 0076 2011 6238 5295 7 geprüft.",
+        )
+        for index, content in enumerate(samples):
+            with self.subTest(sample=content[:24]):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    code = self.run_cli(["done", "u-iban-{0}".format(index), content])
+                self.assertEqual(1, code)
+                self.assertIn("must not contain secret material", stderr.getvalue())
+                self.assertIn("iban", stderr.getvalue())
+        self.assertEqual([], [c for c in self.calls() if c[:2] == ["messages", "send"]])
+
+    def test_invalid_checksum_or_masked_iban_and_device_ids_pass(self):
+        samples = (
+            "Maskierte IBAN DE89 **** **** **** 00 geprüft.",
+            "Ungültige Prüfziffer DE00 3704 0044 0532 0130 00.",
+            "Zähler 1ESY99990001 und Box GTHE0300026833 geprüft.",
+        )
+        for index, content in enumerate(samples):
+            with self.subTest(sample=content[:24]):
+                self.assertEqual(
+                    0, self.run_cli(["done", "u-iban-ok-{0}".format(index), content])
+                )
+
+    def test_review_ready_without_url_or_ref_is_rejected_on_result_and_done(self):
+        for cmd in (
+            ["result", "u-rr-1", "a" * 64, "Nicht live, Review-ready: alle Tests grün."],
+            ["done", "u-rr-2", "Nicht live, **Review-ready**: Branch gepusht."],
+        ):
+            with self.subTest(cmd=cmd[0]):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    code = self.run_cli(cmd)
+                self.assertEqual(1, code)
+                self.assertIn("Review-ready requires the URL", stderr.getvalue())
+        self.assertEqual([], [c for c in self.calls() if c[:2] == ["messages", "send"]])
+
+    def test_review_ready_with_url_or_negated_passes_cleanly(self):
+        samples = (
+            "Nicht live, Review-ready: https://git.example.org/org/repo/-/merge_requests/42",
+            "Noch nicht Review-ready, weil Tests fehlen.",
+            "Der Zustand `Review-ready` braucht eine MR-URL.",
+        )
+        for index, content in enumerate(samples):
+            with self.subTest(sample=content[:32]):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    code = self.run_cli(["done", "u-rr-ok-{0}".format(index), content])
+                self.assertEqual(0, code)
+                self.assertNotIn("Review-ready nennt", stderr.getvalue())
+
+    def test_review_ready_with_shorthand_ref_warns_but_passes(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = self.run_cli(
+                ["done", "u-rr-ref", "Nicht live, Review-ready: MR !42 wartet auf Abnahme."]
+            )
+        self.assertEqual(0, code)
+        self.assertIn("keine URL", stderr.getvalue())
+
+    def test_context_warns_when_current_agent_has_open_threads_only(self):
+        now = 1796000000
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": "a" * 64,
+                    "tags": [],
+                    "created_at": now - 600,
+                    "content": "[AGENT-ACTIVITY:started:claude.stratos:own-1]: #\n\nEigener Thread",
+                },
+                {
+                    "id": "b" * 64,
+                    "tags": [],
+                    "created_at": now - 500,
+                    "content": "[AGENT-ACTIVITY:started:codex.petra:other-1]: #\n\nFremder Thread",
+                },
+            ]
+        )
+        stderr = io.StringIO()
+        stdout = io.StringIO()
+        with mock.patch.object(project_buzz.time, "time", return_value=now):
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = self.run_cli(["context"])
+        self.assertEqual(0, code)
+        self.assertIn("claude.stratos still has 1 open thread(s)", stderr.getvalue())
+        self.assertIn("aaaaaaaa", stderr.getvalue())
+        self.assertNotIn("bbbbbbbb", stderr.getvalue())
+
+    def test_start_with_ref_warns_when_current_agent_has_other_open_threads(self):
+        now = 1796000000
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": "c" * 64,
+                    "tags": [],
+                    "created_at": now - 600,
+                    "content": "[AGENT-ACTIVITY:started:claude.stratos:old-1]: #\n\nAlter Thread",
+                }
+            ]
+        )
+        stderr = io.StringIO()
+        with mock.patch.object(project_buzz.time, "time", return_value=now):
+            with contextlib.redirect_stderr(stderr):
+                code = self.run_cli(
+                    ["start", "u-new", "**Neuer Start**\nKurztext.", "--ref", "mr:codeapp!99"]
+                )
+        self.assertEqual(0, code)
+        self.assertIn("start: claude.stratos still has 1 open thread(s)", stderr.getvalue())
+
+    def test_quick_result_within_30s_of_start_prints_done_hint(self):
+        now = 1796000000
+        root_id = "d" * 64
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": root_id,
+                    "tags": [],
+                    "created_at": now - 5,
+                    "content": "[AGENT-ACTIVITY:started:claude.stratos:fast-1]: #\n\nStart",
+                }
+            ]
+        )
+        stderr = io.StringIO()
+        with mock.patch.object(project_buzz.time, "time", return_value=now):
+            with contextlib.redirect_stderr(stderr):
+                code = self.run_cli(["result", "u-fast-r", root_id, "Fertig."])
+        self.assertEqual(0, code)
+        self.assertIn("project-buzz done", stderr.getvalue())
+
+        # Older start (> 30s) emits no hint.
+        os.environ["FAKE_BUZZ_MESSAGES"] = json.dumps(
+            [
+                {
+                    "id": root_id,
+                    "tags": [],
+                    "created_at": now - 120,
+                    "content": "[AGENT-ACTIVITY:started:claude.stratos:slow-1]: #\n\nStart",
+                }
+            ]
+        )
+        stderr_slow = io.StringIO()
+        with mock.patch.object(project_buzz.time, "time", return_value=now):
+            with contextlib.redirect_stderr(stderr_slow):
+                code_slow = self.run_cli(["result", "u-slow-r", root_id, "Fertig."])
+        self.assertEqual(0, code_slow)
+        self.assertNotIn("project-buzz done", stderr_slow.getvalue())
 
 
 if __name__ == "__main__":

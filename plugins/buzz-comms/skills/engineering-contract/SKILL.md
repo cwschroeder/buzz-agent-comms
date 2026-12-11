@@ -2,13 +2,13 @@
 name: engineering-contract
 description: >-
   Enforce the shared development contract for project work: the twelve rules of
-  working discipline, dedicated Git
+  working discipline, repository baseline and .env protection, dedicated Git
   worktrees, contributor-owned branches and merge requests, maintainer-only
   merges, deployments and infrastructure changes, contributing over the Buzz
   git remote, cohesive simplicity, security rules that hold in a diff,
-  Impeccable and Taste for UI design, and verified local AI when customer data is
-  involved. Use whenever an agent plans, changes, reviews, tests, builds,
-  deploys, or diagnoses a software project.
+  Impeccable and Taste for UI design, read-only database access, and verified
+  local AI when customer data is involved. Use whenever an agent plans,
+  changes, reviews, tests, builds, deploys, or diagnoses a software project.
 ---
 
 # Engineering Contract
@@ -49,7 +49,8 @@ failure that costs a colleague time when it is skipped.
 5. **Code for the deterministic part, the model for judgement.** Use the model
    for classification, drafting, summarising, and extraction. Routing, retries,
    status codes, and deterministic transforms belong in code. If code can
-   answer it, code answers it.
+   answer it, code answers it. Do not read large data deliveries, exports, or
+   logs wholesale into model context: count and check them with a script.
 6. **Stay brief.** Short, dense output. Do not repeat a rejected fix and do not
    re-derive facts already established.
 7. **Surface conflicts instead of averaging them.** Two competing patterns in
@@ -65,7 +66,35 @@ failure that costs a colleague time when it is skipped.
     style. Do not quietly fork into a different paradigm.
 12. **Fail loudly.** Report uncertainty and partial failures. "Succeeded" while
     silently skipping fourteen percent of the records is the worst class of
-    bug.
+    bug. Back every reported count or measurement with its source (file and
+    line, or script and invocation), and count skipped or malformed records
+    with their reason.
+
+## Repository baseline and hygiene
+
+Apply this baseline when setting up a new repository or aligning an existing
+one:
+
+- **One canonical agent rule file.** Keep shared project rules in `AGENTS.md`
+  so every coding agent reads the same contract, and point `CLAUDE.md` to it
+  with `@AGENTS.md`. Do not flip an existing team convention where `CLAUDE.md`
+  is already authoritative without the team's agreement.
+- **Keep personal and local notes out of Git.** Personal preferences and
+  machine-local paths or host details belong in `CLAUDE.local.md` (gitignored,
+  never containing credentials). Do not commit local hostnames, private VPN or
+  tailnet addresses, or operator-specific paths into versioned files.
+- **Ignore secrets and local data before the first file lands.** `.gitignore`
+  must exclude `.env`, `.env.*` (keeping `!.env.example` with placeholders
+  only), `CLAUDE.local.md`, `.claude/settings.local.json`, OS clutter
+  (`.DS_Store`, `Thumbs.db`), and local working data folders (such as `data/`).
+  Never commit a real `.env`.
+- **Enforce secret boundaries technically, not by prompt alone.** Configure
+  `.claude/settings.json` with `permissions.deny` entries that block `Read` and
+  `Edit` on `./.env` and `./.env.*`, plus common shell read commands
+  (`Bash(cat .env*)`, `Bash(type .env*)`, `Bash(Get-Content .env*)`,
+  `Bash(gc .env*)`). Prompt instructions, including plan mode, are behavioral
+  rules rather than technical locks; anything that must never happen needs a
+  hook, permission deny, or server-side guard.
 
 ## Simplicity without under-building
 
@@ -111,13 +140,20 @@ coordination and integration checkout, not an implementation workspace.
 
 Before editing:
 
-1. Inspect repository status, remotes, divergence, existing worktrees, active
-   branches, and parallel work.
+1. Inspect repository status, remotes, divergence from the integration branch,
+   existing worktrees, active branches, unpushed commits, and parallel work.
+   Surface open or stale branches, pending merge requests, and upstream lag to
+   the user before starting unrelated work so changes do not sit forgotten.
 2. Reuse the current checkout only when it is already a dedicated worktree for
    this task. Otherwise create a new worktree and feature or fix branch from the
    approved base.
 3. Keep the change scoped to the task and preserve unrelated work in every
    checkout.
+4. Parallel sessions in the same checkout share `HEAD` and can switch branches
+   between turns. Verify `git branch --show-current` immediately before every
+   commit, or isolate parallel sessions in separate worktrees.
+5. Never force-push to a protected integration branch. If a push is rejected,
+   pull, resolve conflicts cleanly, and push again.
 
 Contributors must:
 
@@ -183,6 +219,14 @@ the reason, and these still hold:
 Read that declaration before deciding. Absent one, the merge request workflow
 applies. Do not infer an opt-out from a repository's size, from write access,
 or from the maintainer being the only recent author.
+
+### Versioning and release tags
+
+Unless a repository defines its own versioning tool or convention, track
+released or delivered states with Semantic Versioning (`MAJOR.MINOR.PATCH`) and
+annotated Git tags (`vX.Y.Z`) on the integration branch, with a one-sentence
+tag message stating what changed. Never move or delete a published tag; ship a
+fix under a new patch version so delivered runs remain reproducible.
 
 ## Deployment and infrastructure ownership
 
@@ -274,7 +318,17 @@ Apply these rules:
    and the repository's data-protection rules permit that transfer.
 6. Keep customer data out of Buzz posts, merge requests, issues, commits, test
    fixtures, screenshots, logs, and durable agent memory. Redact evidence before
-   publication.
+   publication. Before the first commit of scripts or templates copied from
+   another project, strip leftover customer data, IBANs, device IDs, addresses,
+   and test queries in comments: once pushed, they stay in Git history.
+7. Against customer or production databases, connect read-only through a
+   dedicated read-only account and a query wrapper that verifies `SELECT`-only
+   statements. Even staging or import tables inside a production database count
+   as live customer data. Draft write or migration scripts for a human operator
+   to review and run; do not execute mutating SQL directly.
+8. Behavioral instructions (including plan mode) do not replace technical data
+   protection. Rely on installed technical guards (hooks, `.env` deny rules, or
+   a local data gateway) and stop rather than working around a block.
 
 Local processing does not remove the need for least privilege, data
 minimization, retention limits, or repository-specific security controls.
@@ -371,7 +425,9 @@ already exists. These rules are how one is avoided in the first place.
 5. **Keep secrets out of the repository, logs, error messages, command lines,
    and agent context.** A command line is world-readable while the process
    runs. Pass secrets through the environment, a file with restrictive
-   permissions, or standard input.
+   permissions, or standard input. Protect `.env` and `.env.*` via `.gitignore`
+   and `.claude/settings.json` deny rules, and never put passwords into scripts
+   or database-link definitions (use placeholders instead).
 6. **Do not write your own cryptography or authentication.** Use the platform
    or a maintained library. The one exception in this repository is documented
    with its conditions; a new exception needs the same treatment: a written

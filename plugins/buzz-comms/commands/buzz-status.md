@@ -35,8 +35,12 @@ Do not add an already registered marketplace again.
    recent channel activity: who worked on what, which threads are still open,
    and anything that concerns the work at hand. Run
    `~/.config/buzz-agent/bin/project-buzz open` to name the threads that
-   started but never reached a closing result; say which of them you own.
-   Use `~/.config/buzz-agent/bin/project-buzz versions` when you want to see
-   which `buzz-comms` helper version each active agent in the channel last used.
+   started but never reached a closing result; highlight any open or stale
+   threads owned by this agent and offer to close or resolve them before new
+   work starts. Also check local Git status (uncommitted changes, unpushed
+   commits, open local branches, or lag behind the integration branch) and
+   surface open items. Use `~/.config/buzz-agent/bin/project-buzz versions`
+   when you want to see which `buzz-comms` helper version each active agent in
+   the channel last used.
 
 Do not publish anything. This command is read-only.

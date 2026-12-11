@@ -246,11 +246,17 @@ change these without changing the owner side in lockstep:
   outside inline code, fenced code, URLs, and Markdown block quotes. Paths and
   technical identifiers must use code formatting. Keep this boundary
   deterministic and cover it with examples from real Buzz regressions.
-- **Secret validation.** Common credential shapes (`nsec1...`, `sk-...`,
-  `ghp_...`/`github_pat_...`, `xox...`, `AKIA...`, `Bearer <token>`, and
-  `key: <value>` assignments of at least 16 characters) are rejected before
-  any publish. Keep every pattern small, documented, and covered by a test;
-  the guard is a safety net, not an exhaustive secret detector.
+- **Secret and channel-quality validation.** Common credential shapes
+  (`nsec1...`, `sk-...`, `ghp_...`/`github_pat_...`, `xox...`, `AKIA...`,
+  `Bearer <token>`, and `key: <value>` assignments of at least 16 characters)
+  plus ISO 13616 Mod-97-valid IBANs are rejected before any publish. Keep every
+  pattern small, documented, and covered by a test; the guard is a safety net,
+  not an exhaustive secret detector. In addition, `komm_check` rejects raw
+  ```` ```mermaid ```` fences on Buzz (unrendered), `publish` rejects
+  `Review-ready` claims on `result`/`done` without a merge/pull request URL or
+  reference, `context`/`start --ref` remind the current agent on stderr about
+  its own open threads, and `result` within 30 seconds of `start` hints at
+  `project-buzz done`.
 - **Reading the channel.** `messages get` returns one page of at most 200
   events, so `context` and `open` page back with `--before` (the inclusive
   Nostr `until`, deduplicated by event id) and stop after `MESSAGES_MAX_PAGES`.
@@ -310,10 +316,10 @@ change these without changing the owner side in lockstep:
   both paths. Do not scatter `os.name` checks.
 - Every behavioural change to the helper needs a test in
   `tests/test_project_buzz.py`. The suite must keep running without a relay.
-- **Version bumps touch three places**: `.claude-plugin/marketplace.json`,
-  `plugins/buzz-comms/.claude-plugin/plugin.json` and `HELPER_VERSION` in
-  `scripts/project-buzz`. The drift test fails on any of the three, and the
-  helper is the one that gets forgotten.
+- **Version bumps touch four places**: `.claude-plugin/marketplace.json`,
+  `plugins/buzz-comms/.claude-plugin/plugin.json`, `HELPER_VERSION` in
+  `scripts/project-buzz`, and `PLUGIN_VERSION` in `hooks/buzz-ui.ts`. The drift
+  test fails on any of the four.
 - Never invent download URLs, package versions or checksums. This repository
   does not distribute Buzz binaries.
 
